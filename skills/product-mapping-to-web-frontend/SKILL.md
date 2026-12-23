@@ -1,6 +1,6 @@
 ---
 name: product-mapping-to-web-frontend
-description: Port the output of a product mapping (the `product-mapping/output/` docs produced by delphi-to-web-frontend-mapping) into an existing web frontend boilerplate, one feature at a time. Treats the mapping as an inventory of elements (what must exist) and the boilerplate plus its component library as the source of truth for behaviour, layout and interaction (how it must work). Use when the user says "port fitur", "lanjut fitur berikutnya", "sesuaikan ke boilerplate", "kerjakan halaman X dari mapping", or points at a mapping output folder and a feature to build. Not for producing the mapping (use delphi-to-web-frontend-mapping) and not for designing in a canvas tool.
+description: Port the output of a product mapping (the `product-mapping/output/` docs produced by delphi-to-product-mapping) into an existing web frontend boilerplate, one feature at a time. Treats the mapping as an inventory of elements (what must exist) and the boilerplate plus its component library as the source of truth for behaviour, layout and interaction (how it must work). Use when the user says "port fitur", "lanjut fitur berikutnya", "sesuaikan ke boilerplate", "kerjakan halaman X dari mapping", or points at a mapping output folder and a feature to build. Not for producing the mapping (use delphi-to-product-mapping) and not for designing in a canvas tool.
 disable-model-invocation: true
 ---
 
@@ -14,7 +14,7 @@ The mapping skill writes to `product-mapping/output/`. Resolve the root **once**
 start of a session and use it everywhere below:
 
 1. `product-mapping/output/` — the current convention, produced by
-   `delphi-to-web-frontend-mapping`.
+   `delphi-to-product-mapping`.
 2. `docs/migration/` — the older layout, still valid for projects mapped before the
    rename. Use it only when the first path does not exist.
 

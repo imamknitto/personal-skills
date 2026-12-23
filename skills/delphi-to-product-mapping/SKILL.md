@@ -1,9 +1,9 @@
 ---
-name: delphi-to-web-frontend-mapping
+name: delphi-to-product-mapping
 description: Map a Delphi (VCL/FMX) application for a frontend rebuild - per-feature UI mapping and user flows (controls, visibility/enabled states, validations, messages, navigation, layout modes) so the new web UI logic matches. Triggers when asked to analyze, document, map, break down or migrate a Delphi/Pascal project (.pas, .dfm, .fmx, .dpr) for frontend work.
 ---
 
-# Delphi to Web Frontend Mapping
+# Delphi to Product Mapping
 
 Goal: a simple, frontend-ready map of the current application: **what the user sees, what they can do, and what the UI logic does** — extracted from the finished Delphi project. Write in product language (fitur, halaman, tombol, field, alur, pesan). Keep it short and practical for frontend developers. Do not write React code. Do not fix or "improve" behavior; record oddities/bugs as findings.
 
