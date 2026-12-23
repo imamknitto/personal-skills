@@ -3,7 +3,7 @@ name: delphi-to-web-frontend-mapping
 description: Map a Delphi (VCL/FMX) application for a frontend rebuild - per-feature UI mapping and user flows (controls, visibility/enabled states, validations, messages, navigation, layout modes) so the new web UI logic matches. Triggers when asked to analyze, document, map, break down or migrate a Delphi/Pascal project (.pas, .dfm, .fmx, .dpr) for frontend work.
 ---
 
-# Delphi Migration Mapping
+# Delphi to Web Frontend Mapping
 
 Goal: a simple, frontend-ready map of the current application: **what the user sees, what they can do, and what the UI logic does** — extracted from the finished Delphi project. Write in product language (fitur, halaman, tombol, field, alur, pesan). Keep it short and practical for frontend developers. Do not write React code. Do not fix or "improve" behavior; record oddities/bugs as findings.
 
@@ -69,9 +69,9 @@ Never default to Atlas, never clone, and never scan blindly when the source is a
 
 **Local detection (before Atlas, in this order):**
 1. `<cwd>/repo/` contains a `.dpr`/`.dproj` → `DELPHI_ROOT` = `repo/`, `PROJECT_DIR` = cwd (existing layout). Docs go to `<cwd>/product-mapping/output/`. Continue to the branch check below.
-2. `<cwd>` itself contains a `.dpr`/`.dproj` → the user opened the skill directly inside the Delphi project. `DELPHI_ROOT` = cwd. **Do not clone a duplicate.** Ask the user once where the migration docs should live, and wait for the answer before writing anything (including scan output):
+2. `<cwd>` itself contains a `.dpr`/`.dproj` → the user opened the skill directly inside the Delphi project. `DELPHI_ROOT` = cwd. **Do not clone a duplicate.** Ask the user once where the mapping docs should live, and wait for the answer before writing anything (including scan output):
    - `<DELPHI_ROOT>/product-mapping/output/` — inside the Delphi root. Warn: this mixes docs into the source repo and dirties its git status; only do this if the user explicitly chooses it.
-   - Sibling migration folder outside the source (recommended), e.g. `<parent>/<project>-migration/` with `product-mapping/output/` inside it.
+   - Sibling mapping folder outside the source (recommended), e.g. `<parent>/<project>-mapping/` with `product-mapping/output/` inside it.
    - A custom path the user specifies.
    Record the chosen location in `progress.md` before Phase 1.
 3. Neither case above → Atlas flow below.
