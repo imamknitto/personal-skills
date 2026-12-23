@@ -35,6 +35,21 @@ Install global ke semua project:
 npx skills add imamknitto/personal-skills -g
 ```
 
+Install skill tertentu saja (pilih salah satu):
+
+```bash
+npx skills add imamknitto/personal-skills -s delphi-to-web-frontend-mapping
+npx skills add imamknitto/personal-skills -s product-mapping-to-web-frontend
+```
+
+Lihat daftar skill yang tersedia di repo tanpa install:
+
+```bash
+npx skills add imamknitto/personal-skills --list
+```
+
+Bisa juga beberapa skill sekaligus: `--skill skill-a skill-b`.
+
 Cek dan pasang update:
 
 ```bash
