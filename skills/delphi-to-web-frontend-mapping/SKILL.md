@@ -20,7 +20,7 @@ No traceability appendix, no signal coverage tables, no component list, no SQL d
 8. Write documents in Indonesian unless told otherwise.
 9. Keep source code and generated documents separate: source lives in `repo/`, docs go to `product-mapping/output/`. Never write docs inside `repo/`. Sole exception: the user explicitly chose docs inside the Delphi root in Phase 0 case 2 — record the warning in `progress.md`.
 10. Never read a whole large unit into context. Use the reading strategy in Phase 3 (`formmap.py outline` + targeted slices).
-11. Machine artefacts (`formmap.json`, `signals.json`, `ui-doc.md`) live in `product-mapping/output/raw/`. Readable docs stay directly in `product-mapping/output/` — never mix the two.
+11. Machine artefacts (`formmap.json`, `signals.json`, `ui-queries.json`, `atlas-ui.json`, `ui-doc.md`) live in `product-mapping/output/raw/`. Readable docs stay directly in `product-mapping/output/` — never mix the two.
 11a. **Active-feature scope = Knitto Atlas Dokumentasi UI.** Before Phase 2.5, read Dokumentasi UI for the target app via knitto MCP (`search_tools` app `knitto-atlas` → `atlas_search`, `atlas_get_ui_screen`) and record the screen/feature list in `product-mapping/output/raw/ui-doc.md` (see Phase 1). Every form/report from the Delphi project still appears in `feature-map.md`; a feature absent from Dokumentasi UI is marked Status `TIDAK AKTIF` with a note in Notes and is **not documented** (no `forms/<FormName>.md` / `reports/<id>.md`, excluded from `navigation.md` / `access-matrix.md` / batch work). Never mark a feature inactive when the match is ambiguous or Dokumentasi UI is unavailable for the target — put it in `open-questions.md` and keep it as a normal `TODO` until the user confirms.
 12. Never full-write an existing global doc (`app-flow.md`, `access-matrix.md`, `navigation.md`, `open-questions.md`, `feature-map.md`, `progress.md`, `semantik-ui-mapping.md`). Update them only by anchored `edit` at the tail or by `formmap.py append`. Run `formmap.py snapshot product-mapping/output` before a batch and `formmap.py verify product-mapping/output` after it; a shrink or a lost `##` section fails verification. When a full file genuinely must be rewritten, back it up first and re-verify line/section counts after.
 
@@ -100,6 +100,12 @@ Writes `product-mapping/output/raw/formmap.json` (forms + components + reports) 
 
 **Dokumentasi UI lookup (active-feature baseline, mandatory):** before Phase 2.5, query Knitto Atlas Dokumentasi UI for the target application/feature area (use the knitto MCP as in Phase 0: `search_tools` app `knitto-atlas` → `atlas_search` across Dokumentasi UI, then `atlas_get_ui_screen` for each screen's balloons/description). Record the result in `product-mapping/output/raw/ui-doc.md`: one row per UI-doc screen (screen name/id + short feature note + how it maps to a Delphi form/report, or `tidak cocok`). Dokumentasi UI lists what is actually used — treat it as the active-feature baseline. If no Dokumentasi UI exists for the target, write `tidak ada Dokumentasi UI untuk proyek ini` in `raw/ui-doc.md`, add one question in `open-questions.md`, and mark nothing `TIDAK AKTIF`.
 
+Helper flow (per form/report, avoids the 50-result cap and long-query 0 hits):
+1. `python <skill_dir>/scripts/formmap.py queries product-mapping/output` → writes `raw/ui-queries.json` (short candidate queries per form/report from Caption/title/label/object name). Inspect and adjust any weak query.
+2. For each query (or several per feature) call `atlas_search` with `types: ["ui"]`, `limit: 50`, short keyword (1–3 words). Save all returned items (JSON array or `{"items": [...]}`) into `raw/atlas-ui.json` — concatenating multiple result sets is fine; duplicates are removed.
+3. `python <skill_dir>/scripts/formmap.py ui-doc-check product-mapping/output --program "<program_name>" --apply` → writes `raw/ui-doc.md` (Dokumentasi UI screen list; screens marked "UI sudah tidak digunakan" are `TIDAK DIPAKAI`) and classifies each feature: `COCOK` (UI ref added to feature-map Notes), `MIRIP` (notes `Cek manual`, stays `TODO`, add to `open-questions.md` until confirmed), `TIDAK KETEMU` (marked `TIDAK AKTIF` + query note, Batch/Priority `-`).
+4. Before trusting `TIDAK KETEMU`, retry with another short keyword/synonym for that feature; if still absent, keep it `TIDAK AKTIF`. Do not mark nonaktif from one failed query alone.
+
 ## Phase 2 - Global overview (thin skeleton first, appended per batch)
 Read `references/delphi-patterns.md` if needed. Write three short global docs as a **skeleton only**, from the project file, the form list and who opens whom:
 - `app-flow.md` — big picture: startup, login, main page, how pages are opened.
@@ -114,10 +120,10 @@ Do not read handler bodies for this. Whatever the source does not settle yet sta
     python <skill_dir>/scripts/formmap.py plan product-mapping/output
 Generates `feature-map.md` as the work queue (batch, priority, status). Read `references/feature-map.md`. Order: login, main page, shared pages, then by area. Every form/report gets a row; only features confirmed active in Dokumentasi UI get a doc.
 
-**Active check against `raw/ui-doc.md`:** go through every row and compare the form/report (menu name, page title, caption — not unit filename) with the Dokumentasi UI screen list.
-- Match found → keep as normal (`TODO`, batch/priority filled, will be documented).
+**Active check against `raw/ui-doc.md`:** use the Phase 1 helper (or check manually) — `queries` → gather `atlas_search` results in `raw/atlas-ui.json` → `ui-doc-check ... --apply` (or apply the same statuses by hand) so every row is compared with the Dokumentasi UI screen list:
+- Match found (`COCOK`) → keep as normal (`TODO`, batch/priority filled, will be documented); Notes carries the UI ref.
 - Clearly absent from Dokumentasi UI → set Status `TIDAK AKTIF`, write the reason in Notes (e.g. `Tidak ada di Dokumentasi UI; tidak didokumentasikan`), leave Batch/Priority `-`, and never create `forms/<FormName>.md` / `reports/<id>.md` for it.
-- Ambiguous match (UI doc has a similar screen, unclear whether same feature) → do not guess: add a row to `open-questions.md` and keep it `TODO` until the user confirms.
+- Ambiguous match (`MIRIP`: UI doc has a similar screen, unclear whether same feature) → do not guess: add a row to `open-questions.md` and keep it `TODO` until the user confirms.
 - Record in `progress.md`: total rows, count of `TIDAK AKTIF`, and list of skipped forms/reports.
 - **Physical order (wajib sebelum Phase 3):** fill Batch + Priority for every active row, then run `python <skill_dir>/scripts/formmap.py sortmap product-mapping/output` so `feature-map.md` is physically sorted by Batch then Priority (active rows in work order; `TIDAK AKTIF` rows at the bottom). Re-run it whenever Batch/Priority changes. Execution order in Phase 3 follows the physical row order.
 

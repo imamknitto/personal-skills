@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """scan: raw/formmap.json + raw/signals.json. plan: feature-map.md. sortmap: physical order
-of feature-map.md by Batch then Priority. outline: routine line ranges
+of feature-map.md by Batch then Priority. queries/ui-doc-check: match features to Knitto
+Atlas Dokumentasi UI (mark absent TIDAK AKTIF). outline: routine line ranges
 so large units are read in slices. status: light coverage numbers (a hint, not a gate).
 append/snapshot/verify: guard global docs against overwrite. controls/strings/dupes/refs:
 token-saving source extractors."""
@@ -258,6 +259,201 @@ def sortmap(out):
     if new != lines:
         p.write_text("\n".join(new) + "\n", encoding="utf-8")
     print(f"sorted {p}: {len(rows)} baris (Batch lalu Priority; TIDAK AKTIF di bawah)")
+    return 0
+
+STOPWORDS = {"kn", "ui", "form", "halaman", "data", "master", "dan", "atau", "di", "ke",
+             "dari", "untuk", "yang", "dengan", "pada", "dalam", "baru", "kelola",
+             "pengelolaan", "tampilan", "layar", "aplikasi", "ini", "itu"}
+
+def _clean_caption(v):
+    v = re.sub(r"&", "", str(v or ""))
+    v = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", v)
+    v = re.sub(r"\s+", " ", v).strip(" -_.,:/")
+    return v
+
+def _tokens(v):
+    return [w for w in re.findall(r"[a-z0-9]+", str(v or "").lower())
+            if len(w) >= 3 and w not in STOPWORDS]
+
+def _human_name(name):
+    s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(name))
+    s = re.sub(r"[_\-.]+", " ", s).lower()
+    return _clean_caption(re.sub(r"^(uf|fm|frm|f|dp|dm)\s+", "", s).strip())
+
+def _queries_for(title, name, extra_caps):
+    out = []
+    def add(q):
+        q = _clean_caption(q)
+        if len(q) >= 3 and q.lower() not in {x.lower() for x in out}:
+            out.append(q)
+    add(title)
+    words = _tokens(title)
+    if len(words) >= 1:
+        add(" ".join(words[:3]))
+    add(_human_name(name))
+    for cap in extra_caps:
+        add(cap)
+    return out[:4]
+
+def queries(out):
+    """Hasilkan kandidat query Dokumentasi UI per form/report -> raw/ui-queries.json."""
+    out = Path(out)
+    inv = json.loads(raw_file(out, "formmap.json").read_text(encoding="utf-8"))
+    features, idx = [], 0
+    for f in inv["forms"]:
+        idx += 1
+        comps = f.get("components", [])
+        form_props = comps[0]["props"] if comps and comps[0]["name"] == f["form"] else {}
+        title = _clean_caption(form_props.get("Caption", ""))
+        extra = []
+        for c in comps:
+            if c.get("class", "").lower() in {"tlabel", "tstatictext", "tcxlabel", "ttab"}:
+                cap = _clean_caption(c.get("props", {}).get("Caption") or c.get("props", {}).get("Text", ""))
+                if len(cap) >= 3 and cap not in extra:
+                    extra.append(cap)
+        qs = _queries_for(title, f["form"], extra)
+        features.append({"id": f"F{idx:02d}", "folder": "forms", "name": f["form"],
+                         "title": title or _human_name(f["form"]), "queries": qs})
+    for r in inv["reports"]:
+        idx += 1
+        title = _human_name(str(r["id"]).split(":")[-1])
+        qs = _queries_for(title, str(r["id"]), [])
+        features.append({"id": f"F{idx:02d}", "folder": "reports", "name": r["id"],
+                         "title": title, "queries": qs})
+    dest = out / "raw" / "ui-queries.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps({"features": features}, indent=1, ensure_ascii=False), encoding="utf-8")
+    for x in features:
+        print(f"{x['id']} {x['folder']}/{x['name']} | " + " ; ".join(x["queries"]))
+    print(f"wrote {dest} features={len(features)}")
+    return 0
+
+def _atlas_items(path):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    stack = [data]
+    items = []
+    while stack:
+        cur = stack.pop(0)
+        if isinstance(cur, list):
+            stack.extend(cur)
+        elif isinstance(cur, dict):
+            if "meta" in cur or "type" in cur:
+                items.append(cur)
+            elif "items" in cur and isinstance(cur["items"], list):
+                stack.extend(cur["items"])
+    return items
+
+def ui_doc_check(out, program, atlas_path=None, apply=False):
+    """Cocokkan kandidat query ke hasil atlas_search Dokumentasi UI; tandai TIDAK AKTIF bila tak ketemu."""
+    out = Path(out)
+    qpath = out / "raw" / "ui-queries.json"
+    if not qpath.exists():
+        sys.exit(f"{qpath} tidak ada — jalankan queries dulu")
+    apath = Path(atlas_path) if atlas_path else out / "raw" / "atlas-ui.json"
+    if not apath.exists():
+        sys.exit(f"{apath} tidak ada — simpan hasil atlas_search (JSON) ke sana dulu")
+    features = json.loads(qpath.read_text(encoding="utf-8"))["features"]
+    prog = program.strip().lower()
+    screens, seen = [], set()
+    for it in _atlas_items(apath):
+        meta = it.get("meta") or {}
+        if it.get("type") != "ui" or str(meta.get("program_name", "")).strip().lower() != prog:
+            continue
+        num = meta.get("screenshot_number") or str(it.get("refId", "")).replace("KN UI ", "")
+        if not num or num in seen:
+            continue
+        seen.add(num)
+        snippet = str(it.get("snippet", ""))
+        screens.append({
+            "number": num, "ui_name": str(meta.get("ui_name") or ""), "title": str(it.get("title", "")),
+            "snippet": snippet, "location": meta.get("location") or "",
+            "inactive": "tidak digunakan" in snippet.lower(),
+        })
+    screens.sort(key=lambda s: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", s["number"])])
+    lines = ["# Dokumentasi UI — " + program, "",
+             "Sumber: hasil `atlas_search` (types=ui) — aktif tanpa penanda; `TIDAK DIPAKAI` = sudah ditandai tidak digunakan di Atlas.", "",
+             "| No | Screenshot | UI Name | Status | Lokasi | Catatan |", "|---|---|---|---|---|---|"]
+    for i, s in enumerate(screens, 1):
+        note = s["title"].replace("|", "/") + " — " + s["snippet"].replace("|", "/")
+        lines.append(f"| {i:<2} | {s['number']} | {s['ui_name']} | "
+                     f"{'TIDAK DIPAKAI' if s['inactive'] else 'AKTIF'} | {s['location']} | {note[:220]} |")
+    (out / "raw" / "ui-doc.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    result = {}  # feature name -> (label, match numbers, note)
+    for f in features:
+        ftoks = set(_tokens(f["title"]) + _tokens(_human_name(f["name"])))
+        for q in f["queries"]:
+            ftoks |= set(_tokens(q))
+        exact, strong, weak = [], [], []
+        for s in screens:
+            if s["inactive"]:
+                continue
+            utoks = set(_tokens(s["ui_name"])) | set(_tokens(s["title"].replace("KN UI", "")))
+            uname = _clean_caption(s["ui_name"]).lower()
+            if not utoks:
+                continue
+            if any(_clean_caption(q).lower() == uname for q in f["queries"] if q):
+                exact.append(s)
+            elif utoks <= ftoks and len(utoks) >= 2:
+                strong.append(s)
+            elif len(utoks & ftoks) >= 2:
+                strong.append(s)
+            elif len(utoks & ftoks) == 1:
+                weak.append(s)
+        if exact or strong:
+            hits = exact or strong
+            result[f["name"]] = ("COCOK", [h["number"] for h in hits],
+                                 "UI: " + "; ".join(f"KN UI {h['number']} {h['ui_name']}" for h in hits[:3]))
+        elif weak:
+            result[f["name"]] = ("MIRIP", [h["number"] for h in weak],
+                                 "Cek manual: " + "; ".join(f"KN UI {h['number']} {h['ui_name']}" for h in weak[:3]))
+        else:
+            qs = ", ".join(f["queries"][:3])
+            result[f["name"]] = ("TIDAK KETEMU", [], f"Tidak ditemukan di Dokumentasi UI ({qs})")
+
+    counts = {"COCOK": 0, "MIRIP": 0, "TIDAK KETEMU": 0}
+    for f in features:
+        label, nums, note = result[f["name"]]
+        counts[label] += 1
+        print(f"{f['id']} {f['name']:<32} {label:<13} {note}")
+
+    if apply:
+        fpath = out / "feature-map.md"
+        if not fpath.exists():
+            sys.exit(f"{fpath} tidak ada — jalankan plan dulu")
+        lines = fpath.read_text(encoding="utf-8").splitlines()
+        changed = 0
+        for i, line in enumerate(lines):
+            if not line.strip().startswith("|"):
+                continue
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) < 8 or cells[2] not in result:
+                continue
+            label, nums, note = result[cells[2]]
+            status, notes = cells[6], cells[7]
+            if label == "TIDAK KETEMU":
+                if "TIDAK AKTIF" not in status.upper():
+                    cells[4] = cells[4] if cells[4] in ("", "-") else cells[4]
+                    cells[6] = "TIDAK AKTIF"
+                    cells[7] = note
+                cells[4], cells[5] = "-", "-"
+            elif label == "COCOK":
+                if "TIDAK AKTIF" in status.upper():
+                    cells[6] = "TODO"
+                cells[7] = (notes + "; " + note) if notes and note not in notes else note
+            elif label == "MIRIP":
+                if "TIDAK AKTIF" in status.upper():
+                    cells[6] = "TODO"
+                if note not in notes:
+                    cells[7] = (notes + "; " + note) if notes else note
+            new = "| " + " | ".join(cells) + " |"
+            if new != line:
+                lines[i] = new
+                changed += 1
+        fpath.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(f"applied to {fpath}: {changed} baris berubah")
+    print("ringkasan: " + " | ".join(f"{k}={v}" for k, v in counts.items()) +
+          (" | MIRIP perlu cek manual / open-questions.md" if counts["MIRIP"] else ""))
     return 0
 
 def inactive_features(out):
@@ -604,6 +800,9 @@ if __name__ == "__main__":
     c = sub.add_parser("status"); c.add_argument("out")
     p = sub.add_parser("plan"); p.add_argument("out"); p.add_argument("--force", action="store_true")
     sm = sub.add_parser("sortmap"); sm.add_argument("out")
+    qy = sub.add_parser("queries"); qy.add_argument("out")
+    uc = sub.add_parser("ui-doc-check"); uc.add_argument("out"); uc.add_argument("--program", required=True)
+    uc.add_argument("--atlas"); uc.add_argument("--apply", action="store_true")
     o = sub.add_parser("outline"); o.add_argument("unit"); o.add_argument("--min", type=int, default=0)
     a1 = sub.add_parser("append"); a1.add_argument("target"); a1.add_argument("--header", required=True); a1.add_argument("--from", dest="fragment", required=True)
     sn = sub.add_parser("snapshot"); sn.add_argument("out")
@@ -617,6 +816,10 @@ if __name__ == "__main__":
         sys.exit(plan(a.out, a.force))
     if a.cmd == "sortmap":
         sys.exit(sortmap(a.out))
+    if a.cmd == "queries":
+        sys.exit(queries(a.out))
+    if a.cmd == "ui-doc-check":
+        sys.exit(ui_doc_check(a.out, a.program, a.atlas, a.apply))
     if a.cmd == "outline":
         sys.exit(outline(a.unit, a.min))
     if a.cmd == "status":

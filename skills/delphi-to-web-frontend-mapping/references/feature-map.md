@@ -18,7 +18,7 @@ No component/signal columns: those numbers come from `raw/formmap.json` as readi
 
 ## Rules
 1. Every form/report from `raw/formmap.json` appears in the map so nothing is forgotten. (No CLI gate required.)
-1a. Dokumentasi UI (`raw/ui-doc.md`) is the source of truth for active features: rows absent from it get Status `TIDAK AKTIF` + note, Batch/Priority `-`, and no `forms/<FormName>.md` / `reports/<id>.md` doc. Ambiguous match → `open-questions.md`, stays `TODO`.
+1a. Dokumentasi UI (`raw/ui-doc.md`) is the source of truth for active features: rows absent from it get Status `TIDAK AKTIF` + note, Batch/Priority `-`, and no `forms/<FormName>.md` / `reports/<id>.md` doc. Ambiguous match → `open-questions.md`, stays `TODO`. Phase 1 helper: `formmap.py queries <out>` → save `atlas_search` results to `raw/atlas-ui.json` → `formmap.py ui-doc-check <out> --program "<program_name>" --apply` (classifies COCOK / MIRIP / TIDAK KETEMU; retry query before trusting TIDAK KETEMU).
 2. Do not overwrite after editing: `plan` refuses to regenerate an existing file; use `--force` only to reset.
 3. Update Status right after writing `forms/<FormName>.md` / `reports/<id>.md`, in the same step as `progress.md`. Never mark `TIDAK AKTIF` as `DONE` and never write a doc for it.
 4. Execution: one batch at a time, continuously (no confirmation per form). Stop and report at the end of each batch; continue only if the user says so or asked for full-auto mode.
