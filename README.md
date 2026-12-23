@@ -7,6 +7,7 @@ Kumpulan agent skills pribadi. Tiap skill adalah folder mandiri berisi `SKILL.md
 | Skill | Fungsi |
 |---|---|
 | [`delphi-to-web-frontend-mapping`](skills/delphi-to-web-frontend-mapping/SKILL.md) | Memetakan aplikasi Delphi (VCL/FMX) per fitur untuk rebuild frontend web: kontrol, kondisi tampil/aktif, validasi, pesan, navigasi, dan alur pengguna. Output berupa dokumen produk di `product-mapping/output/` sebagai source of truth untuk fase porting. |
+| [`product-mapping-to-web-frontend`](skills/product-mapping-to-web-frontend/SKILL.md) | Fase porting: mengimplementasikan hasil mapping (`product-mapping/output/`) ke boilerplate frontend web yang sudah ada, satu fitur per waktu. Inventory elemen dari mapping, perilaku/layout/komponen mengikuti boilerplate. |
 
 ## Cara Install
 
