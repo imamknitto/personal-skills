@@ -20,7 +20,8 @@ No traceability appendix, no signal coverage tables, no component list, no SQL d
 8. Write documents in Indonesian unless told otherwise.
 9. Keep source code and generated documents separate: source lives in `repo/`, docs go to `product-mapping/output/`. Never write docs inside `repo/`. Sole exception: the user explicitly chose docs inside the Delphi root in Phase 0 case 2 — record the warning in `progress.md`.
 10. Never read a whole large unit into context. Use the reading strategy in Phase 3 (`formmap.py outline` + targeted slices).
-11. Machine artefacts (`formmap.json`, `signals.json`) live in `product-mapping/output/raw/`. Readable docs stay directly in `product-mapping/output/` — never mix the two.
+11. Machine artefacts (`formmap.json`, `signals.json`, `ui-doc.md`) live in `product-mapping/output/raw/`. Readable docs stay directly in `product-mapping/output/` — never mix the two.
+11a. **Active-feature scope = Knitto Atlas Dokumentasi UI.** Before Phase 2.5, read Dokumentasi UI for the target app via knitto MCP (`search_tools` app `knitto-atlas` → `atlas_search`, `atlas_get_ui_screen`) and record the screen/feature list in `product-mapping/output/raw/ui-doc.md` (see Phase 1). Every form/report from the Delphi project still appears in `feature-map.md`; a feature absent from Dokumentasi UI is marked Status `TIDAK AKTIF` with a note in Notes and is **not documented** (no `forms/<FormName>.md` / `reports/<id>.md`, excluded from `navigation.md` / `access-matrix.md` / batch work). Never mark a feature inactive when the match is ambiguous or Dokumentasi UI is unavailable for the target — put it in `open-questions.md` and keep it as a normal `TODO` until the user confirms.
 12. Never full-write an existing global doc (`app-flow.md`, `access-matrix.md`, `navigation.md`, `open-questions.md`, `feature-map.md`, `progress.md`, `semantik-ui-mapping.md`). Update them only by anchored `edit` at the tail or by `formmap.py append`. Run `formmap.py snapshot product-mapping/output` before a batch and `formmap.py verify product-mapping/output` after it; a shrink or a lost `##` section fails verification. When a full file genuinely must be rewritten, back it up first and re-verify line/section counts after.
 
 ## Expected Output
@@ -42,21 +43,23 @@ product-mapping/output/
 │   └── <id>.md            # one doc per report page (.fr3 / embedded report); id from raw/formmap.json
 └── raw/                   # machine artefacts only — never mixed with readable docs
     ├── formmap.json       # forms + components + reports inventory (Phase 1 helper)
-    └── signals.json       # user-visible strings/signals inventory (Phase 1 helper)
+    ├── signals.json       # user-visible strings/signals inventory (Phase 1 helper)
+    └── ui-doc.md          # Dokumentasi UI reference list: screens/features that are active (Phase 1)
 ```
 
 | File / folder | Function | Created / updated |
 |---|---|---|
-| `app-flow.md` | Global overview: startup, login, main page, how pages are opened | Phase 2 skeleton; appended per batch (Phase 3 hybrid rule) |
-| `access-matrix.md` | Role → visible/usable features | Phase 2 skeleton; appended per batch |
-| `navigation.md` | Every opener-side navigation row: control → action → target → mode | Phase 2 skeleton; appended per batch |
-| `feature-map.md` | Work queue only (order, batch, priority, status) — never scope | Phase 2.5 (`formmap.py plan`); status updated per feature |
+| `app-flow.md` | Global overview: startup, login, main page, how pages are opened (fitur aktif saja) | Phase 2 skeleton; appended per batch (Phase 3 hybrid rule) |
+| `access-matrix.md` | Role → visible/usable features (fitur aktif saja) | Phase 2 skeleton; appended per batch |
+| `navigation.md` | Every opener-side navigation row: control → action → target → mode (fitur aktif saja) | Phase 2 skeleton; appended per batch |
+| `feature-map.md` | Work queue: all Delphi forms/reports + active flag (`TODO` / `TIDAK AKTIF`), batch, priority, status — never scope | Phase 2.5 (`formmap.py plan`); status updated per feature |
 | `progress.md` | Batch log, decision/mode register, findings, low-coverage notes, Phase 6 status row | Updated after every batch (Rule 7) |
 | `open-questions.md` | Unsettled items from source — questions only, no invented answers | Appended whenever a gap is found (Rule 6) |
-| `forms/<FormName>.md` | Per-form UI map + flows (elements, states, validations, messages, navigation) | Phase 3, one file per form |
-| `reports/<id>.md` | Per-report UI map + flows | Phase 3, one file per report (`references/fastreport.md`) |
+| `forms/<FormName>.md` | Per-form UI map + flows (elements, states, validations, messages, navigation) — only for features active in Dokumentasi UI | Phase 3, one file per active form |
+| `reports/<id>.md` | Per-report UI map + flows — only for reports active in Dokumentasi UI | Phase 3, one file per active report (`references/fastreport.md`) |
 | `semantik-ui-mapping.md` | Per-screen semantics for the later design-system/canvas step: elements, state rules, interactions, messages, relations, logical grouping/order — no routes, no modal/drawer/page/tab choices, no web component names | Phase 6 only, if the user agrees; status always recorded in `progress.md` |
 | `raw/formmap.json`, `raw/signals.json` | Machine-readable reading aids for `plan`/`status`, not deliverables | Phase 1 (`formmap.py scan`) |
+| `raw/ui-doc.md` | Reference list of Knitto Atlas Dokumentasi UI screens/features that are active (with screen name/id and short note) | Phase 1 |
 
 Global docs (`app-flow.md`, `access-matrix.md`, `navigation.md`, `open-questions.md`, `feature-map.md`, `progress.md`, `semantik-ui-mapping.md`) are never full-written once they exist — update by anchored tail `edit` or `formmap.py append` (Rule 12).
 
@@ -95,6 +98,8 @@ Optional safety net: offer once to `git init` inside `product-mapping/output` so
     python <skill_dir>/scripts/formmap.py scan <delphi_root> -o product-mapping/output
 Writes `product-mapping/output/raw/formmap.json` (forms + components + reports) and `product-mapping/output/raw/signals.json`. These are machine artefacts / reading aids, not a checklist — `plan` and `status` read them from `raw/`.
 
+**Dokumentasi UI lookup (active-feature baseline, mandatory):** before Phase 2.5, query Knitto Atlas Dokumentasi UI for the target application/feature area (use the knitto MCP as in Phase 0: `search_tools` app `knitto-atlas` → `atlas_search` across Dokumentasi UI, then `atlas_get_ui_screen` for each screen's balloons/description). Record the result in `product-mapping/output/raw/ui-doc.md`: one row per UI-doc screen (screen name/id + short feature note + how it maps to a Delphi form/report, or `tidak cocok`). Dokumentasi UI lists what is actually used — treat it as the active-feature baseline. If no Dokumentasi UI exists for the target, write `tidak ada Dokumentasi UI untuk proyek ini` in `raw/ui-doc.md`, add one question in `open-questions.md`, and mark nothing `TIDAK AKTIF`.
+
 ## Phase 2 - Global overview (thin skeleton first, appended per batch)
 Read `references/delphi-patterns.md` if needed. Write three short global docs as a **skeleton only**, from the project file, the form list and who opens whom:
 - `app-flow.md` — big picture: startup, login, main page, how pages are opened.
@@ -107,12 +112,19 @@ Do not read handler bodies for this. Whatever the source does not settle yet sta
 
 ## Phase 2.5 - Feature map
     python <skill_dir>/scripts/formmap.py plan product-mapping/output
-Generates `feature-map.md` as the work queue (batch, priority, status). Read `references/feature-map.md`. Order: login, main page, shared pages, then by area. Every form/report gets a doc eventually; the map only controls order.
+Generates `feature-map.md` as the work queue (batch, priority, status). Read `references/feature-map.md`. Order: login, main page, shared pages, then by area. Every form/report gets a row; only features confirmed active in Dokumentasi UI get a doc.
 
-**Confirm generation mode before Phase 3:** after the feature map is ready, give the user feedback on the mapped features and ask/confirm whether to generate all feature docs at once or one by one first (per batch / per form). State which option you will take and wait for the user's answer before generating, unless the user already specified it.
+**Active check against `raw/ui-doc.md`:** go through every row and compare the form/report (menu name, page title, caption — not unit filename) with the Dokumentasi UI screen list.
+- Match found → keep as normal (`TODO`, batch/priority filled, will be documented).
+- Clearly absent from Dokumentasi UI → set Status `TIDAK AKTIF`, write the reason in Notes (e.g. `Tidak ada di Dokumentasi UI; tidak didokumentasikan`), leave Batch/Priority `-`, and never create `forms/<FormName>.md` / `reports/<id>.md` for it.
+- Ambiguous match (UI doc has a similar screen, unclear whether same feature) → do not guess: add a row to `open-questions.md` and keep it `TODO` until the user confirms.
+- Record in `progress.md`: total rows, count of `TIDAK AKTIF`, and list of skipped forms/reports.
+- **Physical order (wajib sebelum Phase 3):** fill Batch + Priority for every active row, then run `python <skill_dir>/scripts/formmap.py sortmap product-mapping/output` so `feature-map.md` is physically sorted by Batch then Priority (active rows in work order; `TIDAK AKTIF` rows at the bottom). Re-run it whenever Batch/Priority changes. Execution order in Phase 3 follows the physical row order.
+
+**Confirm generation mode before Phase 3:** after the feature map is ready, give the user feedback on the mapped features — state how many are active vs `TIDAK AKTIF` (with the skipped ones called out) — and ask/confirm whether to generate all active feature docs at once or one by one first (per batch / per form). State which option you will take and wait for the user's answer before generating, unless the user already specified it.
 
 ## Phase 3 - Per feature
-Read `references/output-format.md`. For each feature/form read its .dfm, its .pas, and called units/DataModules that affect its UI. Write `forms/<FormName>.md` (simple UI map + flows) and update `feature-map.md` + `progress.md`.
+Read `references/output-format.md`. Only for forms/reports whose feature-map Status is not `TIDAK AKTIF`: skip rows marked `TIDAK AKTIF` (they stay mapped in `feature-map.md` with their note, no doc file). For each active feature/form read its .dfm, its .pas, and called units/DataModules that affect its UI, and cross-check with the matching Dokumentasi UI screen (balloons/features) so only features that are actually used get detailed flows. Write `forms/<FormName>.md` (simple UI map + flows) and update `feature-map.md` + `progress.md`. A sub-feature (button/flow/screen part) present in Delphi source but absent from Dokumentasi UI: do not write it as a flow — note it in the form's `Temuan & Pertanyaan` as `Tidak ada di Dokumentasi UI` (and repeat it in `progress.md` findings), unless the user confirms it should be included.
 The doc filename is the form **object name inside the .dfm** (`object fmaster_satuan_history:`), never the unit filename — unit and object names often differ. `formmap.py status` must show every form documented before a batch is closed, not discovered afterwards.
 For report pages (embedded report or `.fr3`) read `references/fastreport.md` and write `reports/<id>.md` instead of `forms/<FormName>.md`; report ids come from `raw/formmap.json` > `reports`.
 Follow the generation mode the user chose (all at once, or one by one per batch/form); stop and report after each batch. If the mode is one-by-one, wait for the user's go-ahead before the next feature.
@@ -151,7 +163,7 @@ Then run the coverage hint:
 
     python <skill_dir>/scripts/formmap.py status product-mapping/output
 
-It prints, per doc, the percentage of user-visible labels (captions) and validation messages found in the doc, plus docs done vs total. Low numbers mean "re-read the source", not "edit the numbers". This is a hint, never a gate: never add text to a doc just to raise the percentage, and never block a batch on it.
+It prints, per doc, the percentage of user-visible labels (captions) and validation messages found in the doc, plus docs done vs total. `status` reads `feature-map.md` and skips rows whose Status is `TIDAK AKTIF` (they are expected to have no doc and are excluded from the total). Low numbers mean "re-read the source", not "edit the numbers". This is a hint, never a gate: never add text to a doc just to raise the percentage, and never block a batch on it.
 Known low-coverage register: when a low score has a verified structural reason (e.g. messages composed dynamically, labels that are raw field names), record it once in `progress.md` so the next agent does not chase it or pad text to raise the number. `status` must also show all forms documented (e.g. `56/56`) before a batch is marked closed — a missing doc is a naming/queue bug, not a coverage hint.
 
 ## Phase 6 - Semantic UI mapping (last step, optional — offer it, record it, never assume)

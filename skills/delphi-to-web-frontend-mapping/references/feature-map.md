@@ -13,12 +13,14 @@ No component/signal columns: those numbers come from `raw/formmap.json` as readi
 - **Fitur/Area**: business area, e.g. `Login & cabang`, `Master kain`, `Lelang`.
 - **Batch**: group id (`B1`, `B2`, ...). Start with login and the main hub, then related forms per area. 3-8 forms per batch is a good size; big forms can stand alone.
 - **Priority**: 1 highest.
-- **Status**: `TODO` | `IN PROGRESS` | `DONE` | `BLOCKED` (+ short reason).
-- **Notes**: open questions / dependency.
+- **Status**: `TODO` | `IN PROGRESS` | `DONE` | `BLOCKED` (+ short reason) | `TIDAK AKTIF`
+- **Notes**: open questions / dependency; for `TIDAK AKTIF` write the reason, e.g. `<form> tidak ada di Dokumentasi UI — tidak didokumentasikan`.
 
 ## Rules
-1. Every form/report from `raw/formmap.json` should appear in the map so nothing is forgotten. (No CLI gate required.)
+1. Every form/report from `raw/formmap.json` appears in the map so nothing is forgotten. (No CLI gate required.)
+1a. Dokumentasi UI (`raw/ui-doc.md`) is the source of truth for active features: rows absent from it get Status `TIDAK AKTIF` + note, Batch/Priority `-`, and no `forms/<FormName>.md` / `reports/<id>.md` doc. Ambiguous match → `open-questions.md`, stays `TODO`.
 2. Do not overwrite after editing: `plan` refuses to regenerate an existing file; use `--force` only to reset.
-3. Update Status right after writing `forms/<FormName>.md` / `reports/<id>.md`, in the same step as `progress.md`.
+3. Update Status right after writing `forms/<FormName>.md` / `reports/<id>.md`, in the same step as `progress.md`. Never mark `TIDAK AKTIF` as `DONE` and never write a doc for it.
 4. Execution: one batch at a time, continuously (no confirmation per form). Stop and report at the end of each batch; continue only if the user says so or asked for full-auto mode.
 5. Re-sort/regroup when Phase 3 reveals missed dependencies; keep all rows.
+6. **Physical order is mandatory before Phase 3:** after Batch + Priority are filled, run `python <skill_dir>/scripts/formmap.py sortmap product-mapping/output` (sorts rows by Batch, then Priority; `TIDAK AKTIF` rows go to the bottom). Phase 3 executes rows top-to-bottom. Re-run `sortmap` whenever Batch/Priority changes; run `snapshot` before and `verify` after it.

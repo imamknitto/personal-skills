@@ -119,7 +119,7 @@ Sumber peran: dari data pengguna saat login (sebut nilai literal peran yang ada 
 ```
 
 ### feature-map.md
-Work queue per form: `ID | Fitur/Area | Form/Report | File | Batch | Priority | Status | Notes` (skeleton dari `formmap.py plan`).
+Work queue per form: `ID | Fitur/Area | Form/Report | File | Batch | Priority | Status | Notes` (skeleton dari `formmap.py plan`). Semua form/report dari proyek Delphi tetap masuk; Status `TIDAK AKTIF` + catatan untuk fitur yang tidak ada di Dokumentasi UI (`raw/ui-doc.md`) — fitur itu tidak dibuatkan dokumen.
 
 ### progress.md
 Status per batch/fitur + catatan singkat untuk melanjutkan. Sertakan register coverage rendah yang sudah diketahui alasannya (mis. pesan dinamis, label nama field mentah) agar agent berikutnya tidak mengarang teks demi menaikkan angka — `status` adalah petunjuk, bukan gate.
