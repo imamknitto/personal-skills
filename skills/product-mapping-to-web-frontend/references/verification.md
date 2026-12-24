@@ -20,6 +20,7 @@ Open the page and walk the checklist from `references/element-inventory.md`:
 - every label verbatim, including typos and raw field names
 - every state the mapping records reachable (disabled, hidden by role, empty list)
 - every verbatim message reachable through the action that triggers it
+- the KN UI documentation link (if the mapping has one) is hidden by default and revealed by F9 at the very bottom of the page (`KNUI` component); F9 again hides it — it is not part of the always-visible chrome
 - the page opens at its product route (`/` for login, `/admin/...` for content) — boilerplate demo routes are not registered, so nothing under `/example` or an old prefix should render the app
 - level/branch-gated states reached under the matching dummy user from `src/lib/session/user-session.ts` (`supervisor` disables what the mapping disables, `purchasing` hides what it hides, the chosen `Koneksi` branch titles and scopes what it should)
 - one screen at desktop size: the document does not scroll (`document.documentElement.scrollHeight <= window.innerHeight`); panels and tables may scroll internally. Page scroll below `lg` is the forced case and is recorded as a deviation when it happens
