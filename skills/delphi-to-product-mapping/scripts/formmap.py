@@ -3,7 +3,7 @@
 of feature-map.md by Batch then Priority. queries/ui-doc-check: match features to Knitto
 Atlas Dokumentasi UI (mark absent TIDAK AKTIF). outline: routine line ranges
 so large units are read in slices. status: light coverage numbers (a hint, not a gate).
-append/snapshot/verify: guard global docs against overwrite. controls/strings/dupes/refs:
+append/snapshot/verify: guard global docs against overwrite. controls/strings/dupes/refs/xtouch:
 token-saving source extractors."""
 import argparse, json, re, sys
 import xml.etree.ElementTree as ET
@@ -793,6 +793,61 @@ def refs_cmd(symbol, root):
     print(f"refs {symbol}: {hits} hit(s) under {root}")
     return 0
 
+def xtouch_cmd(form, root):
+    """Cross-form component touches: Visible/Enabled/Caption/Align/Width/Height
+    assignments other units make to <form>.<Component>, plus this form's own-unit
+    assignments. Pre-show manipulation by an opener (e.g. login setting panel
+    visibility before Show) is invisible from the form's own unit alone."""
+    root = Path(root).resolve()
+    if not root.is_dir():
+        sys.exit(f"Folder not found: {root}")
+    own_unit = None
+    dfm_rx = re.compile(r"^object\s+" + re.escape(form) + r"\s*:", re.I | re.M)
+    for p in files(root, ".dfm"):
+        try:
+            if dfm_rx.search(read(p)):
+                cand = p.with_suffix(".pas")
+                own_unit = cand if cand.is_file() else None
+                break
+        except Exception:
+            continue
+    props = r"(Visible|Enabled|Caption|Align|Width|Height)"
+    cross_rx = re.compile(r"\b" + re.escape(form) + r"\s*\.\s*(\w+)\s*\.\s*" + props + r"\s*:=", re.I)
+    own_rx = re.compile(r"^\s*(\w+)\s*\.\s*" + props + r"\s*:=", re.I)
+    proc_rx = re.compile(r"^\s*(procedure|function)\s+([\w.]+)", re.I)
+    cross, own = [], []
+    for p in files(root, ".pas", ".dpr", ".inc"):
+        try:
+            lines = read(p).splitlines()
+        except Exception:
+            continue
+        is_own = own_unit is not None and p.resolve() == own_unit.resolve()
+        proc = "?"
+        for no, line in enumerate(lines, 1):
+            m = proc_rx.match(line)
+            if m:
+                proc = m.group(2)
+            loc = f"{p.relative_to(root).as_posix()}:{no}"
+            if is_own:
+                if own_rx.match(line):
+                    own.append(f"{loc} [{proc}] {line.strip()[:160]}")
+            elif cross_rx.search(line):
+                cross.append(f"{loc} {line.strip()[:160]}")
+    own_name = own_unit.relative_to(root).as_posix() if own_unit else "(not found)"
+    print(f"xtouch {form}: form unit = {own_name}")
+    print(f"-- cross-form assignments ({len(cross)}) --")
+    for h in cross:
+        print(h)
+    if not cross:
+        print("  (none)")
+    print(f"-- own-unit assignments ({len(own)}) --")
+    for h in own:
+        print(h)
+    if not own:
+        print("  (none)")
+    print("Read only these slices; a level/visibility claim needs a touchpoint here or in the form's handlers.")
+    return 0
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -811,6 +866,7 @@ if __name__ == "__main__":
     st = sub.add_parser("strings"); st.add_argument("path")
     du = sub.add_parser("dupes"); du.add_argument("path")
     rf = sub.add_parser("refs"); rf.add_argument("symbol"); rf.add_argument("root")
+    xt = sub.add_parser("xtouch"); xt.add_argument("form"); xt.add_argument("root")
     a = ap.parse_args()
     if a.cmd == "plan":
         sys.exit(plan(a.out, a.force))
@@ -838,4 +894,6 @@ if __name__ == "__main__":
         sys.exit(dupes_cmd(a.path))
     if a.cmd == "refs":
         sys.exit(refs_cmd(a.symbol, a.root))
+    if a.cmd == "xtouch":
+        sys.exit(xtouch_cmd(a.form, a.root))
     sys.exit(scan(a.root, a.out))

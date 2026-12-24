@@ -20,7 +20,7 @@ No traceability appendix, no signal coverage tables, no component list, no SQL d
 8. Write documents in Indonesian unless told otherwise.
 9. Keep source code and generated documents separate: source lives in `repo/`, docs go to `product-mapping/output/`. Never write docs inside `repo/`. Sole exception: the user explicitly chose docs inside the Delphi root in Phase 0 case 2 — record the warning in `progress.md`.
 10. Never read a whole large unit into context. Use the reading strategy in Phase 3 (`formmap.py outline` + targeted slices).
-11. Machine artefacts (`formmap.json`, `signals.json`, `ui-queries.json`, `atlas-ui.json`, `ui-doc.md`) live in `product-mapping/output/raw/`. Readable docs stay directly in `product-mapping/output/` — never mix the two.
+11. Machine artefacts (`formmap.json`, `signals.json`, `ui-queries.json`, `atlas-ui.json`, `ui-doc.md`, `context.md`) live in `product-mapping/output/raw/`. Readable docs stay directly in `product-mapping/output/` — never mix the two.
 11a. **Active-feature scope = Knitto Atlas Dokumentasi UI.** Before Phase 2.5, read Dokumentasi UI for the target app via knitto MCP (`search_tools` app `knitto-atlas` → `atlas_search`, `atlas_get_ui_screen`) and record the screen/feature list in `product-mapping/output/raw/ui-doc.md` (see Phase 1). Every form/report from the Delphi project still appears in `feature-map.md`; a feature absent from Dokumentasi UI is marked Status `TIDAK AKTIF` with a note in Notes and is **not documented** (no `forms/<FormName>.md` / `reports/<id>.md`, excluded from `navigation.md` / `access-matrix.md` / batch work). Never mark a feature inactive when the match is ambiguous or Dokumentasi UI is unavailable for the target — put it in `open-questions.md` and keep it as a normal `TODO` until the user confirms.
 12. Never full-write an existing global doc (`app-flow.md`, `access-matrix.md`, `navigation.md`, `open-questions.md`, `feature-map.md`, `progress.md`, `semantik-ui-mapping.md`). Update them only by anchored `edit` at the tail or by `formmap.py append`. Run `formmap.py snapshot product-mapping/output` before a batch and `formmap.py verify product-mapping/output` after it; a shrink or a lost `##` section fails verification. When a full file genuinely must be rewritten, back it up first and re-verify line/section counts after.
 
@@ -44,6 +44,7 @@ product-mapping/output/
 └── raw/                   # machine artefacts only — never mixed with readable docs
     ├── formmap.json       # forms + components + reports inventory (Phase 1 helper)
     ├── signals.json       # user-visible strings/signals inventory (Phase 1 helper)
+    ├── context.md         # Batch 0: login/data-module globals + cross-form touchpoints (Phase 2.5)
     └── ui-doc.md          # Dokumentasi UI reference list: screens/features that are active (Phase 1)
 ```
 
@@ -60,6 +61,7 @@ product-mapping/output/
 | `semantik-ui-mapping.md` | Per-screen semantics for the later design-system/canvas step: elements, state rules, interactions, messages, relations, logical grouping/order — no routes, no modal/drawer/page/tab choices, no web component names | Phase 6 only, if the user agrees; status always recorded in `progress.md` |
 | `raw/formmap.json`, `raw/signals.json` | Machine-readable reading aids for `plan`/`status`, not deliverables | Phase 1 (`formmap.py scan`) |
 | `raw/ui-doc.md` | Reference list of Knitto Atlas Dokumentasi UI screens/features that are active (with screen name/id and short note) | Phase 1 |
+| `raw/context.md` | Batch 0 context: session/level/branch globals (writers/readers) and per-form cross-form touchpoints from `xtouch` — evidence register, not a deliverable | Phase 2.5 (Batch 0); appended per batch |
 
 Global docs (`app-flow.md`, `access-matrix.md`, `navigation.md`, `open-questions.md`, `feature-map.md`, `progress.md`, `semantik-ui-mapping.md`) are never full-written once they exist — update by anchored tail `edit` or `formmap.py append` (Rule 12).
 
@@ -112,7 +114,7 @@ Read `references/delphi-patterns.md` if needed. Write three short global docs as
 - `access-matrix.md` — simple table: role → what they can see/use.
 - `navigation.md` — simple table: control/label → action → target page → mode.
 
-Do not read handler bodies for this. Whatever the source does not settle yet stays `menyusul` or becomes a line in `open-questions.md`.
+Do not read handler bodies for this. Whatever the source does not settle yet stays `menyusul` or becomes a line in `open-questions.md`. Role/level visibility claims in particular stay `menyusul` until Batch 0 (Phase 2.5) and the per-form `xtouch` check (Phase 3) provide evidence — never asserted from the skeleton alone.
 
 **Hybrid rule:** after each batch in Phase 3, append what that batch revealed — new navigation rows, new roles, new questions — before starting the next batch. Never rewrite the global docs from scratch at the end, and never postpone them to the end either. Append via `formmap.py append <doc> --header "## ..." --from <fragment.md>` (idempotent: same header replaces, never duplicates) or an anchored tail `edit`; close the batch with `formmap.py verify`.
 
@@ -126,6 +128,12 @@ Generates `feature-map.md` as the work queue (batch, priority, status). Read `re
 - Ambiguous match (`MIRIP`: UI doc has a similar screen, unclear whether same feature) → do not guess: add a row to `open-questions.md` and keep it `TODO` until the user confirms.
 - Record in `progress.md`: total rows, count of `TIDAK AKTIF`, and list of skipped forms/reports.
 - **Physical order (wajib sebelum Phase 3):** fill Batch + Priority for every active row, then run `python <skill_dir>/scripts/formmap.py sortmap product-mapping/output` so `feature-map.md` is physically sorted by Batch then Priority (active rows in work order; `TIDAK AKTIF` rows at the bottom). Re-run it whenever Batch/Priority changes. Execution order in Phase 3 follows the physical row order.
+
+**Batch 0 — context (mandatory before Phase 3, cheap by design):** UI state is often decided outside the form that shows it (globals set at login, components manipulated by an opener before `Show`, `FormShow` initialization). Before Phase 3, spend one small pass on the login form/unit and the data-module unit — even when their Status is `TIDAK AKTIF` (they are context, not features):
+- `formmap.py refs <global> <delphi_root>` for each session/level/branch/mode global declared in the data module: who writes it, who reads it.
+- `formmap.py xtouch <mainForm> <delphi_root>` for the main page (and any form opened from login): cross-form `Visible/Enabled/Caption/Align` assignments plus the form's own lifecycle assignments.
+
+Record the result in `product-mapping/output/raw/context.md`: globals with writers/readers, and per-form touchpoint lists (file:line evidence lives here only — readable docs stay product language, no `path:line`). Any role/level visibility claim that cannot cite a touchpoint or a form-local handler stays out of `access-matrix.md` as fact: put it in `open-questions.md` or register it in `raw/context.md` as unverified (count noted in `progress.md`). Downstream porting must clear unverified claims before the affected feature is marked done.
 
 **Confirm generation mode before Phase 3:** after the feature map is ready, give the user feedback on the mapped features — state how many are active vs `TIDAK AKTIF` (with the skipped ones called out) — and ask/confirm whether to generate all active feature docs at once or one by one first (per batch / per form). State which option you will take and wait for the user's answer before generating, unless the user already specified it.
 
@@ -142,6 +150,9 @@ Per-form reading checklist (all of it, every form):
 - Window mode is decided on the **opener side** (how the caller opens it), not inside the target form. The same form can be opened modal from one place and non-modal from another — record per opener.
 - Excel export: verify the header→column mapping cell by cell, including loop offsets (a loop that writes its row number into column 1 before the first field shifts every exported value one column away from its header — record as a finding).
 - Dynamic messages built by concatenation are templates: record with a placeholder (e.g. `'Yakin restore kain <nama kain> ?'`), never a guessed runtime value.
+- Hidden in the DFM means hidden: a control/grid/panel with `Visible=False` (or `Enabled=False` at design time) is **not** a visible element. Map it as UI only if an `xtouch` touchpoint or a lifecycle/handler assignment in its own unit shows it being made visible/enabled at runtime; otherwise record it as a finding (dead / export-only / hidden helper), never as a visible panel or column set. Captions of layout spacer panels are not page titles.
+- Level/role states need cross-form evidence: run `formmap.py xtouch <form> <delphi_root>` and `refs` for the relevant globals before writing any role-based visible/enabled/hidden claim or opener-button condition. Remember openers can manipulate the target before `Show`, and the target's `FormShow` can override design-time state per level/branch. A claim with no touchpoint or form-local handler evidence goes to `open-questions.md` / the unverified register in `raw/context.md`, not into the doc as fact.
+- Hub pages opened right after login: if the user can supply screenshots per level, reconcile visible-button differences against the touchpoint list before finalizing that form's doc. Screenshots corroborate; they never replace code evidence (unknown level, window size, and layout clipping can mislead).
 
 ### Reading large units (token control)
 A form's `.pas` can be thousands of lines; reading it whole burns the context and drops earlier features.
@@ -158,6 +169,7 @@ A form's `.pas` can be thousands of lines; reading it whole burns the context an
    - `formmap.py strings <unit.pas>` — user-visible literals (messages/dialogs, Excel header cells, caption assignments) with line numbers. Dynamic messages built by concatenation are templates: record them with a placeholder (e.g. `'Yakin restore kain <nama kain> ?'`), never guess the runtime value.
    - `formmap.py dupes <unit.pas>` — groups near-identical handlers by skeleton (literals/numbers normalized). Read one exemplar fully; for the rest read only the differing literals from `strings`. A handler inside a duplicate group whose behavior differs (different write target, extra relation insert) is its own flow — differences are findings, not noise.
    - `formmap.py refs <symbol> <delphi_root>` — declaration and every use of a global variable across units. Mode flags set by the opener (e.g. a picker-mode variable) are invisible from the target form alone; trace them before deciding behavior.
+   - `formmap.py xtouch <formObjectName> <delphi_root>` — every `Visible/Enabled/Caption/Align/Width/Height` assignment to this form's components from other units (opener/login pre-show manipulation), plus this form's own-unit assignments grouped by procedure. Run it for every form before writing visibility/level claims; read only the listed slices (usually a handful of lines).
 
 ## Phase 4 - Cross-cutting (only if relevant to UI)
 Only when a feature's UI depends on it: shared dialogs, Excel export/import behavior, print preview, file/photo paths, timers/auto-refresh. Put a short note in the affected feature doc instead of a separate technical doc unless asked.
