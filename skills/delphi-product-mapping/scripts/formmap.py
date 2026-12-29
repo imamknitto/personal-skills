@@ -3,7 +3,7 @@
 of feature-map.md by Batch then Priority. queries/ui-doc-check: match features to Knitto
 Atlas Dokumentasi UI (mark absent TIDAK AKTIF). outline: routine line ranges
 so large units are read in slices. status: light coverage numbers (a hint, not a gate).
-append/snapshot/verify: guard global docs against overwrite. controls/strings/dupes/refs/xtouch:
+append/snapshot/verify: guard global docs against overwrite. controls/strings/dupes/refs/xtouch/overlays:
 token-saving source extractors."""
 import argparse, json, re, sys
 import xml.etree.ElementTree as ET
@@ -471,7 +471,8 @@ def inactive_features(out):
     return names
 
 def status(out):
-    """Metrik cakupan ringan: petunjuk mencari celah, bukan gate."""
+    """Metrik cakupan ringan: petunjuk mencari celah, bukan gate. Dokumen form
+    dicocokkan lewat baris `**Form sumber:**` di header (fallback: nama form di teks)."""
     out = Path(out)
     inv = json.loads(raw_file(out, "formmap.json").read_text(encoding="utf-8"))
     signals = json.loads(raw_file(out, "signals.json").read_text(encoding="utf-8"))
@@ -483,10 +484,27 @@ def status(out):
     label_hit = label_all = msg_hit = msg_all = done = 0
     skipped = [f"{folder}/{name}" for folder, name, _, _ in items if name in inactive]
     items = [it for it in items if it[1] not in inactive]
+    form_docs = []
+    fdir = out / "forms"
+    if fdir.is_dir():
+        form_docs = [(p, read(p)) for p in sorted(fdir.glob("*.md"))]
+
+    def find_form_doc(form):
+        """Cari dokumen form lewat `**Form sumber:**` di header; fallback: nama form muncul di teks."""
+        explicit = re.compile(r"(?im)^\*\*form sumber:\*\*\s*`?" + re.escape(form) + r"`?\s*$")
+        token = re.compile(r"(?<![\w])" + re.escape(form) + r"(?![\w])", re.I)
+        for p, text in form_docs:
+            if explicit.search(text):
+                return p
+        for p, text in form_docs:
+            if token.search(text):
+                return p
+        return None
+
     for folder, name, source, item in items:
-        doc = out / folder / f"{name}.md"
-        if not doc.exists():
-            missing.append(f"{folder}/{name}.md")
+        doc = find_form_doc(name) if folder == "forms" else out / folder / f"{name}.md"
+        if doc is None or not doc.exists():
+            missing.append(f"forms/<NAMA_FITUR>.md ({name})" if folder == "forms" else f"reports/{name}.md")
             rows.append(f"  {folder:<8} {name:<30} belum ada dokumen")
             continue
         done += 1
@@ -497,7 +515,7 @@ def status(out):
         mh = sum(1 for x in msgs if x in text)
         label_hit, label_all = label_hit + lh, label_all + len(labels)
         msg_hit, msg_all = msg_hit + mh, msg_all + len(msgs)
-        rows.append(f"  {folder:<8} {name:<30} label {pct(lh, len(labels)):<5} "
+        rows.append(f"  {folder:<8} {doc.stem:<30} label {pct(lh, len(labels)):<5} "
                     f"pesan {pct(mh, len(msgs)):<5} ({lh}/{len(labels)} label, {mh}/{len(msgs)} pesan)")
     print("\n".join(rows))
     print(f"dokumen {done}/{len(items)} ({pct(done, len(items))}) | "
@@ -794,10 +812,13 @@ def refs_cmd(symbol, root):
     return 0
 
 def xtouch_cmd(form, root):
-    """Cross-form component touches: Visible/Enabled/Caption/Align/Width/Height
+    """Cross-form component touches: Visible/Enabled/ReadOnly/Caption/Align/geometry
     assignments other units make to <form>.<Component>, plus this form's own-unit
     assignments. Pre-show manipulation by an opener (e.g. login setting panel
-    visibility before Show) is invisible from the form's own unit alone."""
+    visibility before Show) is invisible from the form's own unit alone. Layout
+    props (Align/Width/Height/Top/Left/Anchors/Dock/Constraints/Client*) matter:
+    role code can resize/move an opaque panel to cover controls (masking = access
+    rule); pure geometry that covers no interactive control is a layout effect."""
     root = Path(root).resolve()
     if not root.is_dir():
         sys.exit(f"Folder not found: {root}")
@@ -811,7 +832,8 @@ def xtouch_cmd(form, root):
                 break
         except Exception:
             continue
-    props = r"(Visible|Enabled|Caption|Align|Width|Height)"
+    props = (r"(Visible|Enabled|ReadOnly|Caption|Align|Width|Height|Top|Left"
+             r"|Anchors|Dock|Constraints|ClientHeight|ClientWidth)")
     cross_rx = re.compile(r"\b" + re.escape(form) + r"\s*\.\s*(\w+)\s*\.\s*" + props + r"\s*:=", re.I)
     own_rx = re.compile(r"^\s*(\w+)\s*\.\s*" + props + r"\s*:=", re.I)
     proc_rx = re.compile(r"^\s*(procedure|function)\s+([\w.]+)", re.I)
@@ -845,7 +867,84 @@ def xtouch_cmd(form, root):
         print(h)
     if not own:
         print("  (none)")
-    print("Read only these slices; a level/visibility claim needs a touchpoint here or in the form's handlers.")
+    print("Read only these slices. A role claim can come from direct control property touches OR from an opaque "
+          "panel/container whose Visible/Align/Width/Height/Left/Top is changed for a role to cover controls "
+          "(check overlap with `formmap.py overlays <form.dfm>`; later DFM controls sit above earlier ones). "
+          "Pure geometry/spacer changes that cover no interactive control are layout effects, not access rules.")
+    return 0
+
+def _int(v, default=0):
+    try:
+        return int(float(str(v).strip()))
+    except Exception:
+        return default
+
+def overlays_cmd(path):
+    """Find blank opaque panels/containers without children that overlap controls
+    listed before them (candidate masks hiding buttons/fields; later DFM entries
+    render in front of earlier ones). Role code that shows/resizes such a panel
+    over controls implements a role access rule, not a spacer/layout effect."""
+    p = Path(path)
+    if not p.is_file():
+        sys.exit(f"File not found: {p}")
+    comps = parse_dfm(read(p))
+    children = {}
+    for c in comps:
+        if c.get("parent"):
+            children.setdefault(c["parent"], []).append(c["name"])
+    mask_classes = {"tpanel", "tshape", "tbevel", "timage", "tgroupbox"}
+    print(f"overlays {p.name}: {len(comps)} components (blank-panel overlap candidates)")
+    found = 0
+    for i, c in enumerate(comps):
+        if c["class"].lower() not in mask_classes or children.get(c["name"]):
+            continue
+        props = c["props"]
+        if not all(k in props for k in ("Left", "Top", "Width", "Height")):
+            continue
+        x, y = _int(props.get("Left")), _int(props.get("Top"))
+        w, h = _int(props.get("Width")), _int(props.get("Height"))
+        if w <= 0 or h <= 0:
+            continue
+        parent = c.get("parent")
+        hits = []
+        for s in comps[:i]:
+            if s.get("parent") != parent:
+                continue
+            sp = s["props"]
+            if not all(k in sp for k in ("Left", "Top", "Width", "Height")):
+                continue
+            sx, sy = _int(sp.get("Left")), _int(sp.get("Top"))
+            sw, sh = _int(sp.get("Width")), _int(sp.get("Height"))
+            ix = min(x + w, sx + sw) - max(x, sx)
+            iy = min(y + h, sy + sh) - max(y, sy)
+            if sw <= 0 or sh <= 0 or ix <= 0 or iy <= 0:
+                continue
+            cap = sp.get("Caption") or sp.get("Text") or ""
+            label = f" '{cap}'" if cap else ""
+            hid = " [design Visible=False]" if str(sp.get("Visible", "")).lower() in ("false", "0") else ""
+            hits.append(f"{s['name']} ({s['class']}{label}; overlap {ix}x{iy}; listed before{hid})")
+        if not hits:
+            continue
+        found += 1
+        cap = str(props.get("Caption") or props.get("Text") or "").strip()
+        blank = not cap or cap == c["name"]
+        flags = []
+        if blank:
+            flags.append("blank/own-name caption -> mask candidate")
+        else:
+            flags.append(f"caption={cap!r}")
+        if str(props.get("Visible", "")).lower() in ("false", "0"):
+            flags.append("Visible=False design")
+        print(f"  {c['name']} ({c['class']}) parent={parent} rect=({x},{y} {w}x{h}) "
+              f"no-children | " + "; ".join(flags))
+        for hline in hits:
+            print(f"    overlaps earlier: {hline}")
+    if not found:
+        print("  (none)")
+    print("Note: rect is design-time; apply runtime overrides from xtouch "
+          "(alBottom/alTop spans parent width, alClient fills parent, alLeft/alRight spans parent height). "
+          "A blank opaque panel shown/resized by a role check over controls = role access mask, not a spacer. "
+          "DFM order: controls listed after a panel sit in front of it; earlier controls sit behind it.")
     return 0
 
 if __name__ == "__main__":
@@ -867,6 +966,7 @@ if __name__ == "__main__":
     du = sub.add_parser("dupes"); du.add_argument("path")
     rf = sub.add_parser("refs"); rf.add_argument("symbol"); rf.add_argument("root")
     xt = sub.add_parser("xtouch"); xt.add_argument("form"); xt.add_argument("root")
+    ov = sub.add_parser("overlays"); ov.add_argument("path")
     a = ap.parse_args()
     if a.cmd == "plan":
         sys.exit(plan(a.out, a.force))
@@ -896,4 +996,6 @@ if __name__ == "__main__":
         sys.exit(refs_cmd(a.symbol, a.root))
     if a.cmd == "xtouch":
         sys.exit(xtouch_cmd(a.form, a.root))
+    if a.cmd == "overlays":
+        sys.exit(overlays_cmd(a.path))
     sys.exit(scan(a.root, a.out))

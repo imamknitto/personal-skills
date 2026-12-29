@@ -8,7 +8,7 @@ Definisi relasi buka: `MODAL` = halaman asal terkunci sampai selesai/dibatalkan;
 
 ## Kapan dibuat
 
-Phase 6: langkah paling akhir, setelah seluruh batch fitur selesai, dan hanya kalau pengguna meminta. Fase ini **opsional, tapi wajib tercatat**: sebelum membuatnya, tawarkan sekali ke pengguna dan tunggu jawabannya; sampaikan feedback statusnya (dibuat / ditunda / ditolak pengguna) di laporan akhir batch terakhir dan di `progress.md`. Selama belum diputuskan, `progress.md` mencatat baris terakhir `semantik-ui-mapping.md` — opsional, belum dibuat; kalau pengguna menolak, catat `— ditolak pengguna` beserta tanggalnya. Dokumen ini tidak pernah masuk ke dalam batch.
+Phase 6: langkah paling akhir, setelah seluruh batch fitur selesai, dan hanya kalau pengguna meminta. Fase ini **opsional, tapi wajib tercatat**: sebelum membuatnya, tawarkan sekali ke pengguna dan tunggu jawabannya; sampaikan feedback statusnya (dibuat / ditunda / ditolak pengguna) di laporan akhir batch terakhir dan di baris `Phase 6` tabel status batch `progress.md`. Selama belum diputuskan, baris itu mencatat Catatan `opsional, belum dibuat` dengan Status `TODO`; kalau pengguna menolak, catat `ditolak pengguna (<tanggal>)` dan Status `DONE`. Dokumen ini tidak pernah masuk ke dalam batch.
 
 ## Output format
 
@@ -42,7 +42,7 @@ ia hanya mencatat makna yang wajib dipertahankan oleh langkah desain web berikut
 ## Per Halaman
 
 ### <Nama Halaman>
-- Sumber: `forms/<form>.md`; Dibuka dari: <halaman pemanggil + cara membuka>; Relasi: <`MODAL` / `NON-MODAL` / perpindahan konteks penuh / konteks pilih>
+- Sumber: `forms/<NAMA_FITUR>.md`; Dibuka dari: <halaman pemanggil + cara membuka>; Relasi: <`MODAL` / `NON-MODAL` / perpindahan konteks penuh / konteks pilih>
 - Tujuan pengguna: <satu kalimat>
 - Konteks yang dibawa: <data terpilih dari pemanggil, cabang sesi/lokal, mode tambah/edit/lihat/pilih — bila ada>
 
@@ -63,7 +63,7 @@ For a screen whose pages/panels are only distinguished by mode (tambah/edit/liha
 
 - **Relasi buka** (from `navigation.md` kolom Mode): window mode is recorded on the **opener side** (how the caller opens the form), not inside the target form. The same form may be opened differently from different callers — record the relation per opener. Record the *relation* (`MODAL` / `NON-MODAL` / `perpindahan konteks penuh` / `pilih-dan-kembali`), never its web rendering.
 - **Elemen**: one row per user-visible element (field, table/list, action, link, note). `ID` is a stable slug from the label, unique within the screen, so the design step can reference elements without ambiguity. `Tipe semantik` uses product vocabulary: input teks, input angka, tanggal, pilihan tunggal, pilihan ganda, tabel/daftar, aksi, tautan, keterangan. A grid column without `Caption` displays its raw field name verbatim — record that and flag it as a finding; never invent a friendly label here.
-- **State rules** are first-class: visibility, enabled/disabled, readonly per role, mode (tambah/edit/lihat/pilih), and data status. Record the exact condition from the feature doc.
+- **State rules** are first-class: visibility, enabled/disabled, readonly per role, mode (tambah/edit/lihat/pilih), and data status. Record the exact condition from the feature doc. A pure layout effect (spacer panel, clipped control at a window size) is never a per-role state rule; however, a role check that hides buttons/menus by covering them with an opaque overlay panel IS a per-role visibility rule — record the hidden controls, not the panel.
 - **Interactions**: action → system steps → verbatim message (dynamic messages as templates with placeholders, never guessed runtime values) → what changes, what is returned to the caller, or what context is preserved/lost.
 - **Logical grouping and order** matter semantically (task/reading order, groups of related fields); visual position, columns, and layout never belong here.
 - **Shared patterns** → one Pola Semantik Umum row each: confirm/information messages, tables with inline edit, `+` add-new-master next to a field, external links, multi-branch effects.

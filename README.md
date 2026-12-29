@@ -6,8 +6,8 @@ Kumpulan agent skills pribadi. Tiap skill adalah folder mandiri berisi `SKILL.md
 
 | Skill | Fungsi |
 |---|---|
-| [`delphi-to-product-mapping`](skills/delphi-to-product-mapping/SKILL.md) | Memetakan aplikasi Delphi (VCL/FMX) per fitur untuk rebuild frontend web: kontrol, kondisi tampil/aktif, validasi, pesan, navigasi, dan alur pengguna. Output berupa dokumen produk di `product-mapping/output/` sebagai source of truth untuk fase porting. |
-| [`product-mapping-to-web-frontend`](skills/product-mapping-to-web-frontend/SKILL.md) | Fase porting: mengimplementasikan hasil mapping (`product-mapping/output/`) ke boilerplate frontend web yang sudah ada, satu fitur per waktu. Inventory elemen dari mapping, perilaku/layout/komponen mengikuti boilerplate. |
+| [`delphi-product-mapping`](skills/delphi-product-mapping/SKILL.md) | Memetakan aplikasi Delphi (VCL/FMX) per fitur untuk rebuild frontend web: kontrol, kondisi tampil/aktif, validasi, pesan, navigasi, dan alur pengguna. Output berupa dokumen produk di `product-mapping/output/` sebagai source of truth untuk fase porting. |
+| [`product-mapping-to-knitto-fe`](skills/product-mapping-to-knitto-fe/SKILL.md) | Fase implementasi: mengimplementasikan product mapping (output `delphi-product-mapping`, PRD/BRD, US/PB, spec) ke **boilerplate frontend Knitto** (`@knittotextile/react-ui`, routing `/` + `/admin/*`), satu fitur per waktu. Hanya untuk boilerplate Knitto — tidak untuk project React/frontend umum. Inventory elemen dari requirement, sedangkan navigasi/layout/perilaku/komponen mengikuti boilerplate. |
 
 ## Cara Install
 
@@ -19,7 +19,7 @@ Minta agent kamu (Claude Code, OpenCode, Codex, Cursor, dll.):
 
 atau langsung sebut skill-nya:
 
-> Pakai skill `delphi-to-product-mapping` dari `imamknitto/personal-skills`
+> Pakai skill `delphi-product-mapping` dari `imamknitto/personal-skills`
 
 Agent yang mendukung [Skills CLI](https://skills.sh/) akan menjalankan perintah install di bawah.
 
@@ -38,8 +38,8 @@ npx skills add imamknitto/personal-skills -g
 Install skill tertentu saja (pilih salah satu):
 
 ```bash
-npx skills add imamknitto/personal-skills -s delphi-to-product-mapping
-npx skills add imamknitto/personal-skills -s product-mapping-to-web-frontend
+npx skills add imamknitto/personal-skills -s delphi-product-mapping
+npx skills add imamknitto/personal-skills -s product-mapping-to-knitto-fe
 ```
 
 Lihat daftar skill yang tersedia di repo tanpa install:
@@ -60,14 +60,14 @@ npx skills update
 Hapus:
 
 ```bash
-npx skills remove delphi-to-product-mapping
+npx skills remove delphi-product-mapping
 ```
 
 ### Manual
 
 ```bash
 git clone https://github.com/imamknitto/personal-skills.git
-cp -r personal-skills/skills/delphi-to-product-mapping ~/.agents/skills/
+cp -r personal-skills/skills/delphi-product-mapping ~/.agents/skills/
 ```
 
 Atau unduh ZIP dari GitHub lalu ekstrak foldernya ke `~/.agents/skills/`.
@@ -75,7 +75,7 @@ Atau unduh ZIP dari GitHub lalu ekstrak foldernya ke `~/.agents/skills/`.
 ### Tanpa install (sekali pakai)
 
 ```bash
-npx skills use imamknitto/personal-skills@delphi-to-product-mapping
+npx skills use imamknitto/personal-skills@delphi-product-mapping
 ```
 
 Perintah ini hanya membuat prompt yang menunjuk ke skill tersebut tanpa memasangnya.
