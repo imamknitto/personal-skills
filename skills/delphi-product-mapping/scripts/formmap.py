@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """scan: raw/formmap.json + raw/signals.json. plan: feature-map.md. sortmap: physical order
 of feature-map.md by Batch then Priority. queries/ui-doc-check: match features to Knitto
-Atlas Dokumentasi UI (mark absent TIDAK AKTIF). outline: routine line ranges
+Atlas Dokumentasi UI by KN UI number, title, opener button; list screens without a form. outline: routine line ranges
 so large units are read in slices. status: light coverage numbers (a hint, not a gate).
-append/snapshot/verify: guard global docs against overwrite. controls/strings/dupes/refs/xtouch/overlays:
-token-saving source extractors."""
-import argparse, json, re, sys
+append/snapshot/verify: guard global docs against overwrite. controls/strings/sql/dupes/refs/
+xtouch/overlays: token-saving source extractors. Credentials and server
+addresses are redacted everywhere; sql/strings mark routines no active code reaches."""
+import argparse, bisect, functools, json, re, sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -68,7 +69,10 @@ def value_of(val, lines):
         while not out[-1].endswith(")"):
             out.append(next(lines))
         out[-1] = out[-1][:-1]
-        return "\n".join(literal(x) for x in out if x)
+        text = ""
+        for x in filter(None, out):  # baris berakhiran + = satu string panjang yang dipotong Delphi
+            text += literal(x[:-1].rstrip()) if x.endswith("' +") else literal(x) + "\n"
+        return text.rstrip("\n")
     if val.startswith("{"):
         block(val, lines, "}")
         return "<binary>"
@@ -99,15 +103,297 @@ def parse_dfm(text):
         elif "=" in line and stack:
             key, val = (s.strip() for s in line.split("=", 1))
             target = "events" if re.match(r"On[A-Z]", key.split(".")[-1]) else "props"
-            stack[-1][target][key] = value_of(val, lines)
+            value = value_of(val, lines)
+            if value and SECRET_KEY.search(key.split(".")[-1]):
+                value = "[REDACTED]"
+            elif isinstance(value, str):
+                value = redact(value)
+            stack[-1][target][key] = value
     return comps
+
+SECRET_KEY = re.compile(r"(password|passwd|pwd|connectstring|connectionstring|username|user_name|apikey|secretkey|(?:^|\.)(?:server|servername|host|hostname))$", re.I)
+SECRET_ASSIGN = re.compile(r"(\w*(?:password|passwd|pwd|secret|token|api_?key)\w*\s*:?=\s*)'(?:[^']|'')+'", re.I)
+SECRET_CONN = re.compile(r"\b(password|pwd)=[^;'\s<(]+(?=[;'])", re.I)
+SECRET_PART = re.compile(r"(^|[;'\n])(\s*(?:password|pwd|user[ _]?(?:id|name)|uid|server|host(?:name)?|data\s+source|address)\s*=)[^;'\n<]+(?=[;'\n]|$)", re.I)
+SERVER_ASSIGN = re.compile(r"(\b(?:\w*(?:server|host)\w*|(?:\w+_)?ip)\s*:=\s*)'(?!127\.0\.0\.1')(?=[^']*\.)[^'\s]+'", re.I)
+IPV4 = re.compile(r"(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\.?\d)")
+VERSION_BEFORE = re.compile(r"(?:\bv|ver\w*)[\s.:=<>'\"(]*$", re.I)
+
+def _hide_ip(m):
+    """Alamat IP disamarkan; nomor versi (1.50.0.0, 'Versi 10.2.1.0') dan 127.0.0.1 tetap terbaca."""
+    octets = [int(x) for x in m.groups()]
+    if max(octets) > 255 or octets[0] < 10 or octets[0] == 127 or VERSION_BEFORE.search(m.string[max(0, m.start() - 20):m.start()]):
+        return m[0]
+    return "[REDACTED]"
+
+def redact(text):
+    """Buang nilai kredensial dan alamat server dari potongan kode sebelum ditulis/dicetak."""
+    text = SECRET_CONN.sub(r"\1=[REDACTED]", SECRET_ASSIGN.sub(r"\1'[REDACTED]'", text))
+    text = SERVER_ASSIGN.sub(r"\1'[REDACTED]'", SECRET_PART.sub(r"\1\2[REDACTED]", text))
+    return IPV4.sub(_hide_ip, text)
+
+@functools.lru_cache(maxsize=256)
+def live(text):
+    """Kosongkan komentar Pascal (//, { }, (* *)) tanpa menggeser baris/kolom; string dan {$...} utuh."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        if text[i] == "'":
+            j = i + 1
+            while j < n and text[j] not in "'\n":
+                j += 1
+            out.append(text[i:j + 1])
+            i = j + 1
+            continue
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+        elif text[i] == "{" and text[i + 1:i + 2] != "$":
+            j = text.find("}", i) + 1
+        elif text.startswith("(*", i):
+            j = text.find("*)", i) + 2
+            j = 0 if j == 1 else j
+        else:
+            out.append(text[i])
+            i += 1
+            continue
+        j = j if j > 0 else n
+        out.append(re.sub(r"[^\r\n]", " ", text[i:j]))
+        i = j
+    return "".join(out)
+
+def split_top(expr, sep):
+    """Pecah ekspresi pada pemisah di luar string dan kurung."""
+    parts, depth, quoted, cur = [], 0, False, ""
+    for ch in expr:
+        if ch == "'":
+            quoted = not quoted
+        elif not quoted and ch in "([":
+            depth += 1
+        elif not quoted and ch in ")]":
+            depth -= 1
+        if ch == sep and not quoted and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return [p.strip() for p in parts + [cur]]
+
+def until(text, start, stop):
+    """Teks dari start sampai ')' pasangannya (stop=')') atau ';' akhir pernyataan (stop=';')."""
+    depth, quoted = 0, False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if ch == "'":
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif ch in "([":
+            depth += 1
+        elif ch in ")]":
+            if depth == 0:
+                return text[start:i]
+            depth -= 1
+        elif ch == ";" and depth <= 0:
+            return text[start:i]
+    return text[start:]
+
+LIT = re.compile(r"(?:'(?:[^']|'')*'|#\d+|\s)+")
+CAST = re.compile(r"(?:PChar|PWideChar|WideString|AnsiString|String|QuotedStr)\s*\((.*)\)", re.I | re.S)
+
+def parts_of(expr):
+    """[(True, teks literal) | (False, ekspresi)] dari ekspresi string Pascal."""
+    out = []
+    for p in split_top(expr, "+"):
+        if not p:
+            continue
+        cast = CAST.fullmatch(p)
+        if LIT.fullmatch(p):
+            out.append((True, literal(p)))
+        elif re.fullmatch(r"sLineBreak", p, re.I):
+            out.append((True, "\n"))
+        elif cast and not p.lower().startswith("quotedstr"):
+            out.extend(parts_of(cast[1]))
+        else:
+            out.append((False, re.sub(r"\s+", " ", p)))
+    return out
+
+def template(parts):
+    text = "".join(v if lit else f"<{v}>" for lit, v in parts)
+    return re.sub(r"[\r\n]+", r"\\n", text)
+
+def has_text(parts):
+    return any(lit and v.strip() for lit, v in parts)
+
+ROUTINE = re.compile(r"^[ \t]*(?:class[ \t]+)?(?:procedure|function|constructor|destructor)[ \t]+([\w.]+)", re.I | re.M)
+
+def routines(code):
+    """[(nama, awal, akhir)] posisi karakter tiap rutin di bagian implementation."""
+    m = re.search(r"^\s*implementation\b", code, re.I | re.M)
+    heads = [(h[1], h.start()) for h in ROUTINE.finditer(code, m.end() if m else 0)]
+    return [(name, start, heads[i + 1][1] if i + 1 < len(heads) else len(code))
+            for i, (name, start) in enumerate(heads)]
+
+BLOCK = re.compile(r"'[^'\n]*'|\b(begin|case|try|asm|record|end|forward|external)\b", re.I)
+KEEP = re.compile(r"\b(override|virtual|dynamic|message|export|stdcall|cdecl|safecall)\b", re.I)
+
+def exits_first(body):
+    """True bila seluruh isi rutin mati karena Exit di baris pertama."""
+    stop = re.search(r"\bbegin\s+exit\s*;", body, re.I)
+    return bool(stop) and re.search(r"\bbegin\b", body, re.I).start() == stop.start()
+
+def routine_groups(code):
+    """[[awal, akhir, nama...]] rutin terluar beserta rutin bersarang di dalamnya."""
+    out, pending = [], 0
+    for name, start, end in routines(code):
+        if pending:
+            out[-1][1] = end
+            out[-1].append(name)
+        else:
+            out.append([start, end, name])
+        pending, depth, body = pending + 1, 0, False
+        for m in BLOCK.finditer(code, start, end):
+            word = (m[1] or "").lower()
+            if word in ("forward", "external"):
+                pending -= depth == 0 and pending > 0
+            elif word == "end" and depth:
+                depth -= 1
+                pending -= depth == 0 and body and pending > 0
+            elif word and word != "end":
+                body = word in ("begin", "asm") if depth == 0 else body
+                depth += 1
+            if word and not pending:  # sisanya (initialization, end.) bukan isi rutin ini
+                out[-1][1] = m.end()
+                break
+    return out
+
+@functools.lru_cache(maxsize=None)
+def bare_code(path):
+    """(kode aktif tanpa komentar/judul rutin/isi string, nama rutin yang dideklarasikan)."""
+    code = live(read(path))
+    names = {m[1].split(".")[-1].lower() for m in ROUTINE.finditer(code)}
+    if not re.search(r"\bMethod(ByName|Address)\b", code, re.I):
+        code = re.sub(r"'[^'\n]*'", lambda m: " " * len(m[0]), code)
+    return ROUTINE.sub(lambda m: " " * len(m[0]), code), names
+
+@functools.lru_cache(maxsize=None)
+def mentions(path):
+    """(nama yang disebut file ini, bagian yang memakai titik/inherited, rutin yang dideklarasikan unitnya)."""
+    form = path.suffix.lower() in (".dfm", ".fmx")
+    unit = path.with_suffix(".pas") if form else path
+    body, declared = bare_code(unit) if unit.is_file() else ("", set())
+    if form:
+        return {n.lower() for n in re.findall(r"=\s*(\w+)\s*$", read(path), re.M)}, set(), declared
+    dotted = {n.lower() for n in re.findall(r"(?:\.|\binherited)\s*([A-Za-z_]\w*)", body, re.I)}
+    return {n.lower() for n in re.findall(r"[A-Za-z_]\w*", body)}, dotted, declared
+
+@functools.lru_cache(maxsize=None)
+def project_files(folder):
+    """File Delphi di project yang memuat folder ini (dicari dari .dpr/.dpk terdekat ke atas)."""
+    root = next((d for d in [folder, *folder.parents][:4] if any(d.glob("*.dpr")) or any(d.glob("*.dpk"))), folder)
+    return list(files(root, ".pas", ".dpr", ".dpk", ".inc", ".dfm", ".fmx"))
+
+def unused_routines(path):
+    """{nama rutin: alasan} rutin yang tidak dicapai kode aktif, event form, atau unit lain. Ragu = dianggap dipakai."""
+    path = Path(path).resolve()
+    code, groups = live(read(path)), []
+    own = [path.with_suffix(x) for x in (".dfm", ".fmx") if path.with_suffix(x).is_file()]
+    if any(p.read_bytes()[:4].startswith((b"\xff\x0a\x00", b"TPF0")) for p in own):
+        return {}
+    text, _ = bare_code(path)
+    groups = routine_groups(code)
+    by_name = {}
+    for i, g in enumerate(groups):
+        by_name.setdefault(g[2].split(".")[-1].lower(), []).append(i)
+    calls, used = {i: set() for i in range(len(groups))}, set()
+    starts = [g[0] for g in groups]
+    for m in re.finditer(r"[A-Za-z_]\w*", text):
+        targets = by_name.get(m[0].lower())
+        if targets:
+            at = bisect.bisect_right(starts, m.start()) - 1
+            if at >= 0 and m.start() < groups[at][1]:
+                calls[at].update(targets)
+            else:
+                used.update(targets)
+    for m in ROUTINE.finditer(code):
+        name = m[1].split(".")[-1].lower()
+        after = ROUTINE.search(code, m.end())
+        sign = code[m.end():min(after.start() if after else len(code), m.end() + 400)]
+        head = sign.split("begin")[0] if "." in m[1] else sign
+        if name in by_name and (re.search(r"\b(con|de)structor\b", m[0], re.I) or KEEP.search(head)):
+            used.update(by_name[name])
+    for p in project_files(path.parent):
+        if p != path:
+            words, dotted, declared = mentions(p)
+            for n in by_name.keys() & (words if p in own else (words - declared) | dotted):
+                used.update(by_name[n])
+    stopped = {i for i, g in enumerate(groups) if len(g) == 3 and exits_first(code[g[0]:g[1]])}
+    queue = [i for i in used if i not in stopped]
+    while queue:
+        for j in calls[queue.pop()] - used:
+            used.add(j)
+            if j not in stopped:
+                queue.append(j)
+    alive = {n.lower() for i, g in enumerate(groups) if i in used and i not in stopped for n in g[2:]}
+    return {n.lower(): "langsung Exit" if i in stopped else "tidak ada kode aktif yang memanggilnya"
+            for i, g in enumerate(groups) if i not in used or i in stopped for n in g[2:] if n.lower() not in alive}
+
+def assigned(body, name):
+    """Isi yang pernah diberikan ke variabel di dalam rutin yang sama."""
+    out = []
+    for m in re.finditer(r"(?<![\w.])" + re.escape(name) + r"\s*:=", body, re.I):
+        parts = parts_of(until(body, m.end(), ";"))
+        if has_text(parts) and template(parts) not in out:
+            out.append(template(parts))
+    return out
+
+MSG_CALL = r"ShowMessage\w*|ShowMsg|CustomMessage|MessageDlg\w*|TaskMessageDlg\w*|MessageBox\w*|CreateMessageDialog|InputBox|InputQuery|Exception\s*\.\s*Create\w*"
+
+def messages(code):
+    """[(posisi, template, bagian literal, isi variabel)] pesan yang dilihat pengguna; kode mati dilewati."""
+    spans, wrappers = routines(code), {}
+    for name, start, end in spans:
+        head = re.match(r"\s*\(", code[code.find(name, start) + len(name):end])
+        if not head:
+            continue
+        sig = until(code, code.find("(", start) + 1, ")")
+        params = [p.strip().split()[-1].lower() for g in sig.split(";") for p in g.split(":")[0].split(",") if p.strip()]
+        for m in re.finditer(r"\b(?:" + MSG_CALL + r")\s*\(", code[start:end], re.I):
+            args = [CAST.sub(r"\1", a).strip().lower() for a in split_top(until(code, start + m.end(), ")"), ",")]
+            for i, p in enumerate(params):
+                if p in args:
+                    wrappers[name.split(".")[-1].lower()] = i
+    names = MSG_CALL + "".join("|" + re.escape(w) for w in wrappers)
+    out = []
+    for m in re.finditer(r"\b(" + names + r")\s*\(", code, re.I):
+        fn = re.sub(r"\s", "", m[1]).lower()
+        if re.search(r"\b(?:procedure|function)\s+[\w.]*$", code[max(0, m.start() - 80):m.start()], re.I):
+            continue
+        args = split_top(until(code, m.end(), ")"), ",")
+        if fn in wrappers:
+            args = args[wrappers[fn]:wrappers[fn] + 1]
+        elif not fn.startswith(("messagebox", "input", "taskmessagedlg")):
+            args = args[:1]
+        body = next((code[s:e] for _, s, e in spans if s <= m.start() < e), "")
+        for arg in args:
+            parts = parts_of(arg)
+            name = CAST.sub(r"\1", arg).strip()
+            if has_text(parts):
+                out.append((m.start(), template(parts), [v for lit, v in parts if lit], []))
+                continue
+            inside = next((n.split(".")[-1].lower() for n, s, e in spans if s <= m.start() < e), "")
+            filled = assigned(body, name) if re.fullmatch(r"\w+", name) else []
+            if filled or fn.startswith("showmessage") and inside not in wrappers:
+                out.append((m.start(), f"<{name}>", [], filled))
+    return out
+
+def line_of(code, pos):
+    return code.count("\n", 0, pos) + 1
 
 def script_signals(ref, script):
     for no, line in enumerate(script.splitlines(), 1):
         code = line.strip()
         kinds = [k for k, rx in SIGNALS.items() if re.search(rx, code, re.I)]
         if code and not code.startswith("//") and kinds:
-            yield {"ref": f"{ref}:script:{no}", "kinds": kinds, "method": "FastReport script", "code": code}
+            yield {"ref": f"{ref}:script:{no}", "kinds": kinds, "method": "FastReport script", "code": redact(code)}
 
 def report_object(name, cls, attrs):
     text = next((attrs[k] for k in ("Text", "Memo.UTF8W", "Memo.Strings") if k in attrs), "")
@@ -138,6 +424,77 @@ def files(root, *suffixes):
         if p.is_file() and p.suffix.lower() in suffixes and not SKIP & {x.lower() for x in p.parts}:
             yield p
 
+UI_NO = re.compile(r"\b([A-Z]{2})\s*UI\s*(\d[\d.]*)", re.I)
+
+def form_titles(comps):
+    """Judul yang dilihat pengguna: Caption form (bila bukan nama objek) + panel judul alTop paling luar."""
+    top, depth, best = comps[0], {}, []
+    for c in comps:
+        depth[c["name"]] = depth.get(c["parent"], -1) + 1
+    titles = [top["props"].get("Caption") or ""]
+    for c in comps[1:]:
+        cap = c["props"].get("Caption")
+        if (isinstance(cap, str) and "panel" in c["class"].lower() and cap.strip() and cap != c["name"]
+                and c["props"].get("Align") == "alTop" and not UI_NO.search(cap)):
+            best.append((depth[c["name"]], cap))
+    level = min((d for d, _ in best), default=0)
+    titles += [cap for d, cap in best if d == level]
+    tabs = [c["props"].get("Caption") or "" for c in comps if "tabsheet" in c["class"].lower()]
+    def clean(items):
+        out = []
+        for t in items:
+            t = re.sub(r"\s+", " ", t.replace("&", "")).strip()
+            if len(t) >= 3 and t.lower() != top["name"].lower() and t.lower() not in {x.lower() for x in out}:
+                out.append(t)
+        return out
+    return clean(titles), clean(tabs)
+
+def link_forms(root, forms):
+    """Isi titles/ui_numbers/opened_by/reachable: dipakai mencocokkan fitur dan navigasi."""
+    by_name = {f["form"].lower(): f for f in forms}
+    by_class = {f["class"].lower(): f for f in forms}
+    by_unit = {Path(f["file"]).stem.lower(): f for f in forms}
+    start = []
+    for f in forms:
+        f["titles"], f["tabs"] = form_titles(f["components"])
+        caps = [str(c["props"].get(k) or "") for c in f["components"] for k in ("Caption", "Text")]
+        f["ui_numbers"] = sorted({f"{m[1].upper()} UI {m[2].rstrip('.')}" for t in caps for m in UI_NO.finditer(t)})
+        f["opened_by"], f["reachable"] = [], None
+    for p in files(root, ".dpr"):
+        for cls in re.findall(r"\.\s*CreateForm\s*\(\s*(\w+)", live(read(p)), re.I):
+            f = by_class.get(cls.lower())
+            if f and (f["base_class"] or "").lower() != "tdatamodule":
+                start.append(f)
+                break
+    use = re.compile(r"(?<![\w.])(?:(\w+)\s*\.\s*(Show(?:Modal)?)\b|(\w+)\s*\.\s*Create\s*\(|CreateForm\s*\(\s*(\w+))", re.I)
+    for p in files(root, ".pas"):
+        code, own = live(read(p)), by_unit.get(p.stem.lower())
+        for name, a, b in routines(code):
+            method, body = name.split(".")[-1], code[a:b]
+            if exits_first(body):
+                continue
+            via = [str(c["props"].get("Caption") or c["props"].get("Text") or "").replace("&", "").strip()
+                   for c in (own["components"] if own else [])
+                   if method.lower() in (str(v).lower() for v in c["events"].values())]
+            for m in use.finditer(body):
+                target = by_name.get((m[1] or "").lower()) or by_class.get((m[3] or m[4] or "").lower())
+                if not target or target is own:
+                    continue
+                link = {"from": own["form"] if own else None, "ref": f"{p.relative_to(root).as_posix()}:{line_of(code, a + m.start())}",
+                        "via": [v for v in via if v], "mode": "modal" if (m[2] or "").lower() == "showmodal" else "non-modal" if m[2] else "?"}
+                if link not in target["opened_by"]:
+                    target["opened_by"].append(link)
+    if start:
+        seen, queue = set(), [f["form"] for f in start]
+        queue += [f["form"] for f in forms if any(o["from"] is None for o in f["opened_by"])]
+        while queue:
+            cur = queue.pop()
+            if cur not in seen:
+                seen.add(cur)
+                queue += [f["form"] for f in forms if any(o["from"] == cur for o in f["opened_by"])]
+        for f in forms:
+            f["reachable"] = f["form"] in seen
+
 def scan(root, out):
     root = Path(root).resolve()
     if not root.is_dir():
@@ -150,16 +507,16 @@ def scan(root, out):
         rel, method = p.relative_to(root).as_posix(), ""
         text = read(p)
         bases.update(re.findall(r"\b(T\w+)\s*=\s*class\s*\(\s*([\w.]+)", text))
-        for no, line in enumerate(text.splitlines(), 1):
+        for no, (line, active) in enumerate(zip(text.splitlines(), live(text).splitlines()), 1):
             code = line.strip()
             m = re.match(r"(?:class\s+)?(?:procedure|function|constructor|destructor)\s+(\w+\.[\w.]+)", code, re.I)
             if m:
                 method = m[1]
-            if not code or code.startswith("//"):
+            if not active.strip():
                 continue
-            kinds = [k for k, rx in SIGNALS.items() if re.search(rx, code, re.I)]
+            kinds = [k for k, rx in SIGNALS.items() if re.search(rx, active, re.I)]
             if kinds:
-                signals.append({"ref": f"{rel}:{no}", "kinds": kinds, "method": method, "code": code})
+                signals.append({"ref": f"{rel}:{no}", "kinds": kinds, "method": method, "code": redact(code)})
     for p in files(root, ".dfm", ".fmx"):
         rel = p.relative_to(root).as_posix()
         head = p.read_bytes()[:4]
@@ -184,12 +541,19 @@ def scan(root, out):
             reports.append(fr3_report(p, rel))
         except ET.ParseError:
             problems.append({"file": rel, "error": "unreadable .fr3, inspect manually"})
+    link_forms(root, forms)
+    texts = {}
+    for p in files(root, ".pas"):
+        code, dead = live(read(p)), unused_routines(p)
+        off = [(s, e) for n, s, e in routines(code) if n.lower() in dead]
+        texts[p.stem.lower()] = [{"text": redact(m[1]), "parts": m[2]} for m in messages(code)
+                                 if m[2] and not any(s <= m[0] < e for s, e in off)]
     for r in reports:
         signals.extend(script_signals(f"{r['source']}:{r['id']}" if r["kind"] == "embedded" else r["source"], r["script"]))
     out = Path(out)
     raw = out / "raw"
     raw.mkdir(parents=True, exist_ok=True)
-    for name, data in (("formmap.json", {"forms": forms, "reports": reports, "problems": problems}), ("signals.json", signals)):
+    for name, data in (("formmap.json", {"forms": forms, "reports": reports, "messages": texts, "problems": problems}), ("signals.json", signals)):
         (raw / name).write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"forms={len(forms)} components={sum(len(f['components']) for f in forms)} "
           f"reports={len(reports)} signals={len(signals)} problems={len(problems)}")
@@ -209,17 +573,15 @@ def doc_labels(components):
                 labels.add(val)
     return labels
 
-def quoted_messages(code):
-    return [m.replace("''", "'").strip() for m in re.findall(r"'((?:[^']|''){3,})'", code)]
-
-def unit_messages(signals):
-    """Pesan validasi per unit, diambil dari baris sinyal validasi."""
-    by_unit = {}
-    for s in signals:
-        if "validation" in s["kinds"]:
-            stem = Path(s["ref"].split(":", 1)[0]).stem.lower()
-            by_unit.setdefault(stem, set()).update(quoted_messages(s["code"]))
-    return by_unit
+def unit_messages(inv):
+    """Pesan per unit sebagai potongan literal; pesan dinamis dihitung ada bila semua potongannya ada."""
+    out = {}
+    for stem, items in inv.get("messages", {}).items():
+        for m in items:
+            parts = tuple(x.strip() for p in m["parts"] for x in p.splitlines() if len(x.strip()) >= 3)
+            if parts:
+                out.setdefault(stem, set()).add(parts)
+    return out
 
 def pct(hit, total):
     return f"{100 * hit // total}%" if total else "-"
@@ -261,77 +623,84 @@ def sortmap(out):
     print(f"sorted {p}: {len(rows)} baris (Batch lalu Priority; TIDAK AKTIF di bawah)")
     return 0
 
-STOPWORDS = {"kn", "ui", "form", "halaman", "data", "master", "dan", "atau", "di", "ke",
-             "dari", "untuk", "yang", "dengan", "pada", "dalam", "baru", "kelola",
-             "pengelolaan", "tampilan", "layar", "aplikasi", "ini", "itu"}
+FILLER = {"kn", "ui", "form", "halaman", "data", "master", "dan", "atau", "di", "ke", "dari", "untuk", "yang", "pada"}
+ACTIONS = {"tambah": "input", "edit": "input", "ubah": "input", "update": "input", "input": "input",
+           "history": "histori", "histori": "histori", "riwayat": "histori", "excel": "excel"}
 
 def _clean_caption(v):
-    v = re.sub(r"&", "", str(v or ""))
-    v = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", v)
-    v = re.sub(r"\s+", " ", v).strip(" -_.,:/")
-    return v
+    v = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", str(v or "").replace("&", ""))
+    return re.sub(r"\s+", " ", v).strip(" -_.,:/")
 
-def _tokens(v):
-    return [w for w in re.findall(r"[a-z0-9]+", str(v or "").lower())
-            if len(w) >= 3 and w not in STOPWORDS]
+def _norm(v):
+    return " ".join(re.findall(r"[a-z0-9]+", _clean_caption(v).lower()))
 
 def _human_name(name):
     s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(name))
-    s = re.sub(r"[_\-.]+", " ", s).lower()
-    return _clean_caption(re.sub(r"^(uf|fm|frm|f|dp|dm)\s+", "", s).strip())
+    return _clean_caption(re.sub(r"^(uf|fm|frm|f|dp|dm)\s+", "", re.sub(r"[_\-.]+", " ", s).lower()))
 
-def _queries_for(title, name, extra_caps):
-    out = []
-    def add(q):
-        q = _clean_caption(q)
-        if len(q) >= 3 and q.lower() not in {x.lower() for x in out}:
-            out.append(q)
-    add(title)
-    words = _tokens(title)
-    if len(words) >= 1:
-        add(" ".join(words[:3]))
-    add(_human_name(name))
-    for cap in extra_caps:
-        add(cap)
-    return out[:4]
+def _kinds(v):
+    return {ACTIONS[w] for w in _norm(v).split() if w in ACTIONS}
+
+def _score(title, kinds, screen):
+    """1.0 = judul persis; di bawahnya = kemiripan kata, dipotong bila jenis layar (input/histori/excel) beda."""
+    a, b = _norm(title), _norm(screen)
+    if not a or not b:
+        return 0.0
+    same_kind = (_kinds(title) | kinds) == _kinds(screen)
+    if a == b:
+        return 1.0 if same_kind or _kinds(title) == _kinds(screen) and _kinds(title) else 0.7
+    ta = {w for w in a.split() if w not in FILLER and w not in ACTIONS}
+    tb = {w for w in b.split() if w not in FILLER and w not in ACTIONS}
+    if not ta or not tb:
+        return 0.0
+    return 0.95 * len(ta & tb) / len(ta | tb) * (1 if same_kind else 0.6)
+
+def _features(out):
+    inv = json.loads(raw_file(out, "formmap.json").read_text(encoding="utf-8"))
+    if any("titles" not in f for f in inv["forms"]):
+        sys.exit("formmap.json dari versi lama - jalankan scan ulang dulu")
+    feats = []
+    for f in inv["forms"]:
+        via = []
+        for o in f["opened_by"]:
+            via += [v for v in o["via"] if len(_norm(v)) >= 3 and v not in via]
+        feats.append({"folder": "forms", "name": f["form"], "titles": f["titles"], "tabs": f["tabs"], "via": via,
+                      "ui_numbers": f["ui_numbers"], "reachable": f["reachable"], "opened_by": f["opened_by"],
+                      "module": (f["base_class"] or "").lower() == "tdatamodule"})
+    for r in inv["reports"]:
+        feats.append({"folder": "reports", "name": r["id"], "titles": [_human_name(r["id"])], "tabs": [], "via": [],
+                      "ui_numbers": [], "reachable": None, "opened_by": [], "module": False})
+    for i, x in enumerate(feats, 1):
+        x["id"] = f"F{i:02d}"
+        x["title"] = x["titles"][0] if x["titles"] else _human_name(x["name"])
+        qs = []
+        buttons = [v for v in x["via"] if len(_norm(v).split()) >= 2]
+        for q in x["titles"] + buttons[:3] + x["tabs"][:3] or [_human_name(x["name"])]:
+            q = _clean_caption(q)
+            if q and q.lower() not in {y.lower() for y in qs}:
+                qs.append(q)
+        x["queries"] = [] if x["module"] else qs[:4]
+    return feats
 
 def queries(out):
-    """Hasilkan kandidat query Dokumentasi UI per form/report -> raw/ui-queries.json."""
-    out = Path(out)
-    inv = json.loads(raw_file(out, "formmap.json").read_text(encoding="utf-8"))
-    features, idx = [], 0
-    for f in inv["forms"]:
-        idx += 1
-        comps = f.get("components", [])
-        form_props = comps[0]["props"] if comps and comps[0]["name"] == f["form"] else {}
-        title = _clean_caption(form_props.get("Caption", ""))
-        extra = []
-        for c in comps:
-            if c.get("class", "").lower() in {"tlabel", "tstatictext", "tcxlabel", "ttab"}:
-                cap = _clean_caption(c.get("props", {}).get("Caption") or c.get("props", {}).get("Text", ""))
-                if len(cap) >= 3 and cap not in extra:
-                    extra.append(cap)
-        qs = _queries_for(title, f["form"], extra)
-        features.append({"id": f"F{idx:02d}", "folder": "forms", "name": f["form"],
-                         "title": title or _human_name(f["form"]), "queries": qs})
-    for r in inv["reports"]:
-        idx += 1
-        title = _human_name(str(r["id"]).split(":")[-1])
-        qs = _queries_for(title, str(r["id"]), [])
-        features.append({"id": f"F{idx:02d}", "folder": "reports", "name": r["id"],
-                         "title": title, "queries": qs})
+    """Judul yang perlu dicari di Dokumentasi UI per form/report -> raw/ui-queries.json."""
+    out, feats = Path(out), _features(out)
     dest = out / "raw" / "ui-queries.json"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps({"features": features}, indent=1, ensure_ascii=False), encoding="utf-8")
-    for x in features:
-        print(f"{x['id']} {x['folder']}/{x['name']} | " + " ; ".join(x["queries"]))
-    print(f"wrote {dest} features={len(features)}")
+    keep = ("id", "folder", "name", "title", "queries", "ui_numbers")
+    dest.write_text(json.dumps({"features": [{k: x[k] for k in keep} for x in feats]}, indent=1, ensure_ascii=False), encoding="utf-8")
+    for x in feats:
+        print(f"{x['id']} {x['folder']}/{x['name']} | " + " ; ".join(x["queries"] + x["ui_numbers"]))
+    print(f"wrote {dest} features={len(feats)}")
     return 0
 
 def _atlas_items(path):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    stack = [data]
-    items = []
+    """Hasil atlas_search (JSON), atau daftar ringkas `nomor|nama layar|lokasi|catatan` per baris."""
+    text = Path(path).read_text(encoding="utf-8-sig")
+    if not text.lstrip().startswith(("{", "[")):
+        rows = [[c.strip() for c in l.split("|")] + ["", "", ""] for l in text.splitlines() if "|" in l and not l.startswith("#")]
+        return [{"type": "ui", "refId": r[0], "title": r[1], "snippet": r[3],
+                 "meta": {"screenshot_number": r[0], "ui_name": r[1], "location": r[2], "program_name": None}} for r in rows]
+    stack, items = [json.loads(text)], []
     while stack:
         cur = stack.pop(0)
         if isinstance(cur, list):
@@ -339,122 +708,157 @@ def _atlas_items(path):
         elif isinstance(cur, dict):
             if "meta" in cur or "type" in cur:
                 items.append(cur)
-            elif "items" in cur and isinstance(cur["items"], list):
-                stack.extend(cur["items"])
+            else:
+                stack.extend(v for v in cur.values() if isinstance(v, (list, dict)))
     return items
 
-def ui_doc_check(out, program, atlas_path=None, apply=False):
-    """Cocokkan kandidat query ke hasil atlas_search Dokumentasi UI; tandai TIDAK AKTIF bila tak ketemu."""
-    out = Path(out)
-    qpath = out / "raw" / "ui-queries.json"
-    if not qpath.exists():
-        sys.exit(f"{qpath} tidak ada — jalankan queries dulu")
-    apath = Path(atlas_path) if atlas_path else out / "raw" / "atlas-ui.json"
-    if not apath.exists():
-        sys.exit(f"{apath} tidak ada — simpan hasil atlas_search (JSON) ke sana dulu")
-    features = json.loads(qpath.read_text(encoding="utf-8"))["features"]
-    prog = program.strip().lower()
-    screens, seen = [], set()
-    for it in _atlas_items(apath):
+def _program(v):
+    """'12A. Nama Program' dan 'Nama Program' dianggap program yang sama."""
+    return _norm(re.sub(r"^\s*\d+\w*\s*\.\s*", "", str(v or "")))
+
+def _number(v):
+    m = re.search(r"(?:([A-Z]{2})\s*UI\s*)?(\d[\d.]*)", str(v), re.I)
+    return f"{(m[1] or 'KN').upper()} UI {m[2].rstrip('.')}" if m else str(v)
+
+def _base(number):
+    """KN UI 123.2 -> KN UI 123: revisi gambar dari layar yang sama."""
+    return re.sub(r"\.\d+$", "", number)
+
+def _screens(path, program):
+    found, programs = {}, set()
+    for it in _atlas_items(path):
         meta = it.get("meta") or {}
-        if it.get("type") != "ui" or str(meta.get("program_name", "")).strip().lower() != prog:
+        if it.get("type") != "ui":
             continue
-        num = meta.get("screenshot_number") or str(it.get("refId", "")).replace("KN UI ", "")
-        if not num or num in seen:
-            continue
-        seen.add(num)
-        snippet = str(it.get("snippet", ""))
-        screens.append({
-            "number": num, "ui_name": str(meta.get("ui_name") or ""), "title": str(it.get("title", "")),
-            "snippet": snippet, "location": meta.get("location") or "",
-            "inactive": "tidak digunakan" in snippet.lower(),
-        })
-    screens.sort(key=lambda s: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", s["number"])])
+        label = meta.get("program_name")
+        if label:
+            programs.add(str(label))
+            if _program(label) != _program(program) or (re.match(r"\s*\d", program) and _norm(label) != _norm(program)):
+                continue
+        num = _number(meta.get("screenshot_number") or it.get("refId", ""))
+        note = str(it.get("snippet", ""))
+        found[num] = {"number": num, "ui_name": str(meta.get("ui_name") or it.get("title", "")), "snippet": note,
+                      "location": str(meta.get("location") or ""), "inactive": "tidak digunakan" in note.lower(), "label": label}
+    if not found:
+        sys.exit(f"BERHENTI: tidak ada layar untuk program '{program}'. Tidak ada yang ditandai.\n"
+                 f"Program di file Atlas: {', '.join(sorted(programs)) or '(kosong)'}")
+    labels = {s["label"] for s in found.values() if s["label"]}
+    if len(labels) > 1:
+        sys.exit(f"BERHENTI: nama '{program}' cocok dengan beberapa program: {', '.join(sorted(labels))}. Pakai nama lengkap beserta nomornya.")
+    groups = {}
+    for s in sorted(found.values(), key=lambda s: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", s["number"])]):
+        g = groups.setdefault(_base(s["number"]), dict(s, base=_base(s["number"]), numbers=[], inactive=True))
+        g.update(number=s["number"], ui_name=s["ui_name"], location=s["location"] or g["location"], snippet=s["snippet"] or g["snippet"])
+        g["numbers"].append(s["number"])
+        g["inactive"] = g["inactive"] and s["inactive"]
+    return list(groups.values()), len(found)
+
+def _match(x, screens):
+    """(label, layar, alasan) untuk satu form/report."""
+    if x["module"]:
+        return "BUKAN LAYAR", [], "Modul data, bukan layar"
+    bases = {_base(n) for n in x["ui_numbers"]}
+    hits = [s for s in screens if s["base"] in bases]
+    if hits:
+        return ("COCOK" if any(not s["inactive"] for s in hits) else "TIDAK DIPAKAI"), hits, "nomor KN UI di form"
+    words = _human_name(x["name"]).split()
+    words += [re.sub(r"^(uf|frm|fm|f)", "", w) for w in words[:1]]
+    kinds = {ACTIONS[w] for w in words if w in ACTIONS} | _kinds(" ".join(x["titles"][:1]))
+    def rank(titles, kinds):
+        scored = [(max((_score(t, kinds, s["ui_name"]) for t in titles), default=0), s) for s in screens]
+        best = max((v for v, _ in scored), default=0)
+        top = [s for v, s in scored if v == best and best >= 0.5]
+        near = [s for s in top if any(_norm(v) and _norm(v) in _norm(s["location"]) for v in x["via"])]
+        return best, (near if len(top) > 1 and near else top)
+    best, top = rank(x["titles"], kinds)
+    why = "judul"
+    if best < 0.8:
+        titles = [t for t in x["via"] + x["tabs"] if len(_norm(t).split()) >= 2]
+        found = [s for s in screens if any(_norm(t) == _norm(s["ui_name"]) for t in titles)]
+        if found:
+            best, top, why = 1.0, found, "tombol pembuka/tab"
+    if best >= 0.8:
+        if all(s["inactive"] for s in top):
+            return "TIDAK DIPAKAI", top, why
+        if not any(s["inactive"] for s in top) or why != "judul":
+            return "COCOK", [s for s in top if not s["inactive"]], why
+    if top:
+        return "MIRIP", top[:4], "cek manual"
+    if x["reachable"] is False:
+        return "TIDAK KETEMU", [], "tidak ada di Dokumentasi UI dan tidak ada kode yang membukanya"
+    who = "; ".join(f"{o['from'] or '?'} ({', '.join(o['via']) or o['ref']})" for o in x["opened_by"][:2])
+    return "PERLU CEK", [], "tidak ketemu di Dokumentasi UI" + (f", tetapi dibuka dari {who}" if who else "")
+
+def ui_doc_check(out, program, atlas_path=None, apply=False, total=None):
+    """Cocokkan form/report dengan layar Dokumentasi UI; hanya yang terbukti tidak dipakai jadi TIDAK AKTIF."""
+    out = Path(out)
+    raw = out / "raw"
+    apath = Path(atlas_path) if atlas_path else next((p for p in (raw / "atlas-ui.json", raw / "atlas-ui.txt") if p.exists()), raw / "atlas-ui.json")
+    if not apath.exists():
+        sys.exit(f"{apath} tidak ada — simpan hasil atlas_search ke sana dulu")
+    feats = _features(out)
+    screens, count = _screens(apath, program)
+    result, owner = {}, {}
+    for x in feats:
+        label, hits, why = _match(x, screens)
+        if label == "COCOK":
+            opener = {_norm(v) for v in x["via"] if len(_norm(v).split()) >= 2}
+            hits = hits + [s for s in screens if s not in hits and not s["inactive"] and _norm(s["ui_name"]) in opener]
+        names = "; ".join(f"{s['number']} {s['ui_name']}" for s in hits[:4])
+        note = {"COCOK": f"UI: {names}", "MIRIP": f"Cek manual: {names}", "TIDAK DIPAKAI": f"Di Atlas ditandai tidak digunakan: {names}"}.get(label, why)
+        if label == "COCOK" and x["reachable"] is False:
+            note += " (tidak ada kode yang membukanya — cek)"
+        result[x["name"]] = (label, note)
+        for s in hits:
+            owner.setdefault(s["base"], []).append(x["name"] + (" ?" if label == "MIRIP" else ""))
+        print(f"{x['id']} {x['name']:<34} {label:<13} {note}")
+    orphans = [s for s in screens if s["base"] not in owner and not s["inactive"]]
     lines = ["# Dokumentasi UI — " + program, "",
-             "Sumber: hasil `atlas_search` (types=ui) — aktif tanpa penanda; `TIDAK DIPAKAI` = sudah ditandai tidak digunakan di Atlas.", "",
-             "| No | Screenshot | UI Name | Status | Lokasi | Catatan |", "|---|---|---|---|---|---|"]
+             f"Layar terkumpul: {count}" + (f" dari {total} di Atlas" if total else "") + ". Revisi gambar (`.1`, `.2`) digabung ke satu baris.", "",
+             "| No | Screenshot | UI Name | Status | Form/report | Lokasi | Catatan |", "|---|---|---|---|---|---|---|"]
     for i, s in enumerate(screens, 1):
-        note = s["title"].replace("|", "/") + " — " + s["snippet"].replace("|", "/")
-        lines.append(f"| {i:<2} | {s['number']} | {s['ui_name']} | "
-                     f"{'TIDAK DIPAKAI' if s['inactive'] else 'AKTIF'} | {s['location']} | {note[:220]} |")
-    (out / "raw" / "ui-doc.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    result = {}  # feature name -> (label, match numbers, note)
-    for f in features:
-        ftoks = set(_tokens(f["title"]) + _tokens(_human_name(f["name"])))
-        for q in f["queries"]:
-            ftoks |= set(_tokens(q))
-        exact, strong, weak = [], [], []
-        for s in screens:
-            if s["inactive"]:
-                continue
-            utoks = set(_tokens(s["ui_name"])) | set(_tokens(s["title"].replace("KN UI", "")))
-            uname = _clean_caption(s["ui_name"]).lower()
-            if not utoks:
-                continue
-            if any(_clean_caption(q).lower() == uname for q in f["queries"] if q):
-                exact.append(s)
-            elif utoks <= ftoks and len(utoks) >= 2:
-                strong.append(s)
-            elif len(utoks & ftoks) >= 2:
-                strong.append(s)
-            elif len(utoks & ftoks) == 1:
-                weak.append(s)
-        if exact or strong:
-            hits = exact or strong
-            result[f["name"]] = ("COCOK", [h["number"] for h in hits],
-                                 "UI: " + "; ".join(f"KN UI {h['number']} {h['ui_name']}" for h in hits[:3]))
-        elif weak:
-            result[f["name"]] = ("MIRIP", [h["number"] for h in weak],
-                                 "Cek manual: " + "; ".join(f"KN UI {h['number']} {h['ui_name']}" for h in weak[:3]))
-        else:
-            qs = ", ".join(f["queries"][:3])
-            result[f["name"]] = ("TIDAK KETEMU", [], f"Tidak ditemukan di Dokumentasi UI ({qs})")
-
-    counts = {"COCOK": 0, "MIRIP": 0, "TIDAK KETEMU": 0}
-    for f in features:
-        label, nums, note = result[f["name"]]
-        counts[label] += 1
-        print(f"{f['id']} {f['name']:<32} {label:<13} {note}")
-
+        cells = [str(i), s["number"], s["ui_name"], "TIDAK DIPAKAI" if s["inactive"] else "AKTIF",
+                 ", ".join(owner.get(s["base"], [])) or "tidak cocok", s["location"], s["snippet"][:160]]
+        lines.append("| " + " | ".join(c.replace("|", "/").replace("\n", " ") for c in cells) + " |")
+    (raw / "ui-doc.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     if apply:
-        fpath = out / "feature-map.md"
-        if not fpath.exists():
-            sys.exit(f"{fpath} tidak ada — jalankan plan dulu")
-        lines = fpath.read_text(encoding="utf-8").splitlines()
-        changed = 0
-        for i, line in enumerate(lines):
-            if not line.strip().startswith("|"):
-                continue
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cells) < 8 or cells[2] not in result:
-                continue
-            label, nums, note = result[cells[2]]
-            status, notes = cells[6], cells[7]
-            if label == "TIDAK KETEMU":
-                if "TIDAK AKTIF" not in status.upper():
-                    cells[4] = cells[4] if cells[4] in ("", "-") else cells[4]
-                    cells[6] = "TIDAK AKTIF"
-                    cells[7] = note
-                cells[4], cells[5] = "-", "-"
-            elif label == "COCOK":
-                if "TIDAK AKTIF" in status.upper():
-                    cells[6] = "TODO"
-                cells[7] = (notes + "; " + note) if notes and note not in notes else note
-            elif label == "MIRIP":
-                if "TIDAK AKTIF" in status.upper():
-                    cells[6] = "TODO"
-                if note not in notes:
-                    cells[7] = (notes + "; " + note) if notes else note
-            new = "| " + " | ".join(cells) + " |"
-            if new != line:
-                lines[i] = new
-                changed += 1
-        fpath.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        print(f"applied to {fpath}: {changed} baris berubah")
-    print("ringkasan: " + " | ".join(f"{k}={v}" for k, v in counts.items()) +
-          (" | MIRIP perlu cek manual / open-questions.md" if counts["MIRIP"] else ""))
+        _apply_result(out / "feature-map.md", result)
+    tally = {}
+    for label, _ in result.values():
+        tally[label] = tally.get(label, 0) + 1
+    print("ringkasan: " + " | ".join(f"{k}={v}" for k, v in sorted(tally.items())))
+    if total and count < total:
+        print(f"PERINGATAN: baru {count} dari {total} layar Atlas terkumpul; cari lagi sebelum memutuskan MIRIP/PERLU CEK")
+    if orphans:
+        print(f"layar aktif tanpa form ({len(orphans)}) — tab/mode/hasil export form lain, atau memang belum ada di kode; putuskan satu per satu:")
+        for s in orphans:
+            print(f"  {s['number']} {s['ui_name']} | {s['location']}")
     return 0
+
+def _apply_result(fpath, result):
+    if not fpath.exists():
+        sys.exit(f"{fpath} tidak ada — jalankan plan dulu")
+    lines, changed = fpath.read_text(encoding="utf-8").splitlines(), 0
+    for i, line in enumerate(lines):
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not line.strip().startswith("|") or len(cells) < 8 or cells[2] not in result:
+            continue
+        label, note = result[cells[2]]
+        note = note.replace("|", "/")
+        off, status = label in ("TIDAK KETEMU", "TIDAK DIPAKAI", "BUKAN LAYAR"), cells[6].upper()
+        if off and status in ("", "TODO"):
+            cells[4], cells[5], cells[6] = "-", "-", "TIDAK AKTIF"
+        elif off and "TIDAK AKTIF" not in status:
+            note = f"Status {cells[6]} dibiarkan, tetapi: {note}"
+        elif not off and "TIDAK AKTIF" in status:
+            cells[4], cells[5], cells[6] = "", "", "TODO"
+        if note not in cells[7]:
+            cells[7] = f"{cells[7]}; {note}" if cells[7] else note
+        new = "| " + " | ".join(cells) + " |"
+        if new != line:
+            lines[i], changed = new, changed + 1
+    fpath.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"applied to {fpath}: {changed} baris berubah")
 
 def inactive_features(out):
     """Form/report yang ditandai TIDAK AKTIF di feature-map.md tidak wajib punya dokumen."""
@@ -475,8 +879,7 @@ def status(out):
     dicocokkan lewat baris `**Form sumber:**` di header (fallback: nama form di teks)."""
     out = Path(out)
     inv = json.loads(raw_file(out, "formmap.json").read_text(encoding="utf-8"))
-    signals = json.loads(raw_file(out, "signals.json").read_text(encoding="utf-8"))
-    messages = unit_messages(signals)
+    said = unit_messages(inv)
     inactive = inactive_features(out)
     items = [("forms", f["form"], f["file"], f) for f in inv["forms"]]
     items += [("reports", r["id"], r["source"], r) for r in inv["reports"]]
@@ -510,9 +913,9 @@ def status(out):
         done += 1
         text = read(doc)
         labels = doc_labels(item["components"]) if folder == "forms" else set()
-        msgs = messages.get(Path(source).stem.lower(), set())
+        msgs = said.get(Path(source).stem.lower(), set())
         lh = sum(1 for x in labels if x in text)
-        mh = sum(1 for x in msgs if x in text)
+        mh = sum(1 for x in msgs if all(part in text for part in x))
         label_hit, label_all = label_hit + lh, label_all + len(labels)
         msg_hit, msg_all = msg_hit + mh, msg_all + len(msgs)
         rows.append(f"  {folder:<8} {doc.stem:<30} label {pct(lh, len(labels)):<5} "
@@ -701,37 +1104,96 @@ def controls_cmd(path):
         if ev:
             line += f" | {ev}"
         print(line)
+    total = sum(1 for c in comps if c["props"].get("SQL.Strings"))
+    if total:
+        print(f"query di form ini: {total} -> formmap.py sql {p.name} --list")
     return 0
-
-MSG_RX = re.compile(r"(ShowMessage|MessageDlg|MessageBox|CreateMessageDialog|mymessage|CustomMessage|ShowMsg)", re.I)
-
-def _literal_template(expr):
-    segs = re.findall(r"'((?:[^']|'')*)'", expr)
-    if not segs:
-        return None
-    joined = "' + <expr> + '".join(s.replace("''", "'") for s in segs)
-    return "'" + joined + "'" if len(segs) > 1 else f"'{segs[0].replace(chr(39)*2, chr(39))}'"
 
 def strings_cmd(path):
     p = Path(path)
     if not p.is_file():
         sys.exit(f"File not found: {p}")
-    lines = read(p).splitlines()
-    print(f"{p.name}: user-visible string literals (message/dialog/excel-header/caption-assign)")
-    hits = 0
-    for no, raw in enumerate(lines, 1):
-        line = raw.strip()
-        is_msg = bool(MSG_RX.search(line))
-        is_excel = bool(re.search(r"\.\s*Cells\s*\[.*\]\s*:=", line, re.I)) and "'" in line
-        is_caption = bool(re.search(r"\.Caption\s*:=", line)) and "'" in line
-        if not (is_msg or is_excel or is_caption):
-            continue
-        tmpl = _literal_template(line)
-        if tmpl is None:
-            continue
-        hits += 1
-        print(f"  {no:>5} {tmpl}")
-    print(f"total: {hits}")
+    code, hits = live(read(p)), []
+    unused, spans = unused_routines(p), routines(code)
+    for pos, tmpl, _, filled in messages(code):
+        hits.append((pos, "pesan", tmpl))
+        hits.extend((pos, "  isi", f) for f in filled)
+        if tmpl.startswith("<") and not filled:
+            hits.append((pos, "  isi", "(isi dari variabel/database, telusuri di source)"))
+    for kind, rx in (("excel", r"\.\s*Cells(?:\s*\.\s*Item)?\s*\[[^\]]*\](?:\s*\.\s*Value)?\s*:="), ("label", r"\bCaption\s*:=")):
+        for m in re.finditer(rx, code, re.I):
+            parts = parts_of(until(code, m.end(), ";"))
+            if has_text(parts):
+                hits.append((m.start(), kind, template(parts)))
+    print(f"{p.name}: teks yang dilihat pengguna (kode yang dikomentari dilewati; <...> = nilai runtime)")
+    for pos, kind, tmpl in sorted(hits, key=lambda h: h[0]):
+        inside = next((n for n, s, e in spans if s <= pos < e), "")
+        print(f"  {line_of(code, pos):>5} {kind:<5} {redact(tmpl)}" + (f"  [TIDAK DIPAKAI: {inside}]" if inside.lower() in unused else ""))
+    print(f"total: {len(hits)}")
+    return 0
+
+SQL_USE = re.compile(r"([\w.\[\]]+?)\s*\.\s*(?:SQL\s*\.\s*(Clear|Add|Append|Text)|(CommandText|ExecSQL))\b\s*(\(|:=)?", re.I)
+
+def sql_blocks(code):
+    """[(rutin, objek, baris awal, baris akhir, sql)] query yang disusun di kode."""
+    out = []
+    for name, start, end in routines(code):
+        body, open_blocks = code[start:end], {}
+        def close(obj):
+            blk = open_blocks.pop(obj, None)
+            if blk and blk[2]:
+                out.append((name, obj, blk[0], blk[1], "\n".join(blk[2])))
+        for m in SQL_USE.finditer(body):
+            obj, verb, no = m[1], (m[2] or m[3]).lower(), line_of(code, start + m.start())
+            if verb in ("clear", "text", "commandtext") and (verb == "clear" or m[4] == ":="):
+                close(obj)
+            if verb == "clear" or not m[4]:
+                continue
+            arg = until(body, m.end(), ")" if m[4] == "(" else ";")
+            parts = parts_of(split_top(arg, ",")[0] if verb == "execsql" else arg)
+            if not parts:
+                continue
+            text = [template(parts)]
+            if re.fullmatch(r"\w+", arg.strip()):
+                text += [f"-- isi <{arg.strip()}>: {x}" for x in assigned(body, arg.strip())]
+            if verb == "execsql":
+                out.append((name, obj, no, no, "\n".join(text)))
+                continue
+            blk = open_blocks.setdefault(obj, [no, no, []])
+            blk[1] = line_of(code, start + m.end() + len(arg))
+            blk[2].extend(text)
+        for obj in list(open_blocks):
+            close(obj)
+    return out
+
+def sql_cmd(path, proc=None, index=False):
+    p, rows = Path(path), []
+    if not p.is_file():
+        sys.exit(f"File not found: {p}")
+    dfm, pas = p.with_suffix(".dfm"), p.with_suffix(".pas")
+    if dfm.is_file():
+        for c in parse_dfm(read(dfm)):
+            for key in ("SQL.Strings", "CommandText"):
+                if c["props"].get(key):
+                    rows.append(("(desain)", c["name"], dfm.name, c["props"][key]))
+    if pas.is_file():
+        rows += [(n, o, f"{pas.name}:{a}-{b}", s) for n, o, a, b, s in sql_blocks(live(read(pas)))]
+    unused = unused_routines(pas) if pas.is_file() else {}
+    if proc:
+        rows = [r for r in rows if proc.lower() in (r[0].lower().split(".")[-1], r[0].lower(), r[1].lower())]
+    dead = sum(1 for r in rows if r[0].lower() in unused)
+    print(f"{p.stem}: {len(rows)} query (<...> = nilai runtime; cek if/loop di rentang barisnya)"
+          + (f"; {dead} TIDAK DIPAKAI, jangan ditulis sebagai fitur aktif" if dead else ""))
+    for name, obj, where, sql in rows:
+        sql = redact(sql)
+        if name.lower() in unused:
+            name = f"[TIDAK DIPAKAI: {unused[name.lower()]}] {name}"
+        if index:
+            print(f"  {where:<34} {name} | {obj} | {' '.join(sql.split())[:90]}")
+        else:
+            print(f"\n-- {name} | {obj} | {where}\n{sql}")
+    if index:
+        print("Baca satu query: formmap.py sql <file> --proc <NamaRutin atau komponen>")
     return 0
 
 def _routines(lines):
@@ -796,7 +1258,7 @@ def refs_cmd(symbol, root):
     root = Path(root)
     if not root.is_dir():
         sys.exit(f"Folder not found: {root}")
-    rx = re.compile(r"\b" + re.escape(symbol) + r"\b")
+    rx = re.compile(r"\b" + re.escape(symbol) + r"\b", re.I)
     hits = 0
     for p in files(root, ".pas", ".dpr", ".inc", ".dfm"):
         try:
@@ -806,7 +1268,7 @@ def refs_cmd(symbol, root):
         for no, line in enumerate(lines, 1):
             if rx.search(line):
                 hits += 1
-                snippet = line.strip()[:160]
+                snippet = redact(line.strip())[:160]
                 print(f"{p.relative_to(root).as_posix()}:{no}: {snippet}")
     print(f"refs {symbol}: {hits} hit(s) under {root}")
     return 0
@@ -852,9 +1314,9 @@ def xtouch_cmd(form, root):
             loc = f"{p.relative_to(root).as_posix()}:{no}"
             if is_own:
                 if own_rx.match(line):
-                    own.append(f"{loc} [{proc}] {line.strip()[:160]}")
+                    own.append(f"{loc} [{proc}] {redact(line.strip())[:160]}")
             elif cross_rx.search(line):
-                cross.append(f"{loc} {line.strip()[:160]}")
+                cross.append(f"{loc} {redact(line.strip())[:160]}")
     own_name = own_unit.relative_to(root).as_posix() if own_unit else "(not found)"
     print(f"xtouch {form}: form unit = {own_name}")
     print(f"-- cross-form assignments ({len(cross)}) --")
@@ -956,13 +1418,14 @@ if __name__ == "__main__":
     sm = sub.add_parser("sortmap"); sm.add_argument("out")
     qy = sub.add_parser("queries"); qy.add_argument("out")
     uc = sub.add_parser("ui-doc-check"); uc.add_argument("out"); uc.add_argument("--program", required=True)
-    uc.add_argument("--atlas"); uc.add_argument("--apply", action="store_true")
+    uc.add_argument("--atlas"); uc.add_argument("--total", type=int, help="screen_count dari atlas_list_programs"); uc.add_argument("--apply", action="store_true")
     o = sub.add_parser("outline"); o.add_argument("unit"); o.add_argument("--min", type=int, default=0)
     a1 = sub.add_parser("append"); a1.add_argument("target"); a1.add_argument("--header", required=True); a1.add_argument("--from", dest="fragment", required=True)
     sn = sub.add_parser("snapshot"); sn.add_argument("out")
     vf = sub.add_parser("verify"); vf.add_argument("out")
     ct = sub.add_parser("controls"); ct.add_argument("path")
     st = sub.add_parser("strings"); st.add_argument("path")
+    sq = sub.add_parser("sql"); sq.add_argument("path"); sq.add_argument("--proc"); sq.add_argument("--list", action="store_true", dest="index")
     du = sub.add_parser("dupes"); du.add_argument("path")
     rf = sub.add_parser("refs"); rf.add_argument("symbol"); rf.add_argument("root")
     xt = sub.add_parser("xtouch"); xt.add_argument("form"); xt.add_argument("root")
@@ -975,7 +1438,7 @@ if __name__ == "__main__":
     if a.cmd == "queries":
         sys.exit(queries(a.out))
     if a.cmd == "ui-doc-check":
-        sys.exit(ui_doc_check(a.out, a.program, a.atlas, a.apply))
+        sys.exit(ui_doc_check(a.out, a.program, a.atlas, a.apply, a.total))
     if a.cmd == "outline":
         sys.exit(outline(a.unit, a.min))
     if a.cmd == "status":
@@ -990,6 +1453,8 @@ if __name__ == "__main__":
         sys.exit(controls_cmd(a.path))
     if a.cmd == "strings":
         sys.exit(strings_cmd(a.path))
+    if a.cmd == "sql":
+        sys.exit(sql_cmd(a.path, a.proc, a.index))
     if a.cmd == "dupes":
         sys.exit(dupes_cmd(a.path))
     if a.cmd == "refs":
